@@ -1,4 +1,4 @@
-const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxNgLYErXEeFx4dqw_aZZh6TkBN8ucG6BFExjrp0Du0tK9Jl-O_DB_GTqkjwFCvYjqF/exec";
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycby5HItWFLdXGyW23peJygsZlwWDYaAmzBDchNzwtLKDH14GYkT9v6yNzmcbEEj8w1Ej/exec";
 
 const state = {
   items: [],
