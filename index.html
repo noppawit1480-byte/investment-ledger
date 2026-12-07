@@ -2,19 +2,22 @@
 <html lang="th">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>บันทึกการลงทุน · Personal Ledger</title>
-<meta name="description" content="ศูนย์รวมบันทึกการซื้อขายหุ้น ทอง คริปโตเคอร์เรนซี และสินทรัพย์อื่นๆ จากหลายแหล่ง">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0A0A0E">
+<title>ภาพรวมการลงทุน · Investment Ledger</title>
+<meta name="description" content="แดชบอร์ดส่วนตัวสำหรับดูภาพรวมพอร์ตการลงทุน ข้อมูลจาก Google Sheets">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232363A3'/%3E%3Cpath d='M8 22l5-6 4 3 7-9' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Noto+Sans+Thai:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Thai:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
-<!-- ambient candlestick-chart backdrop -->
+<!-- ambient candlestick-chart backdrop (preserveAspectRatio="none" on purpose: "slice" blew the candles up on phones) -->
 <div class="bg-candles" aria-hidden="true">
   <svg viewBox="0 0 1200 900" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
 <line x1="10.7" y1="767.4" x2="10.7" y2="795.3" stroke="var(--candle-up)" stroke-width="1.4"/>
@@ -137,92 +140,149 @@
 <header class="site-header">
   <div class="wrap header-inner">
     <div class="brand">
-      <span class="eyebrow">PERSONAL LEDGER · MULTI-BROKER TRACKER</span>
-      <h1 class="title">บันทึกการลงทุน</h1>
+      <span class="eyebrow">INVESTMENT LEDGER</span>
+      <h1 class="title">ภาพรวมการลงทุน</h1>
+      <p class="updated" id="updatedAt"><span class="live-dot" aria-hidden="true"></span><span id="updatedText">กำลังโหลดข้อมูล…</span></p>
     </div>
-    <button id="ownerToggleBtn" class="pill-btn pill-btn--outline" type="button">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="10" width="16" height="10" rx="1.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
-      <span id="ownerToggleLabel">เข้าสู่ระบบเจ้าของ</span>
-    </button>
+    <div class="header-actions">
+      <div class="seg" id="currencySeg" role="group" aria-label="สกุลเงินที่ใช้แสดงผล">
+        <button type="button" data-cur="USD" aria-pressed="true">USD</button>
+        <button type="button" data-cur="THB" aria-pressed="false">THB</button>
+      </div>
+      <button class="icon-btn" id="refreshBtn" type="button" aria-label="ดึงข้อมูลใหม่" title="ดึงข้อมูลใหม่">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+      </button>
+    </div>
   </div>
 </header>
 
-<main class="wrap">
-
-  <!-- ============ HERO CARD ============ -->
-  <section class="hero-card" id="heroCard" aria-label="มูลค่าพอร์ตรวม">
-    <!-- injected by script.js -->
-  </section>
-
-  <!-- ============ ALLOCATION CARD ============ -->
-  <section class="alloc-card" id="allocCard" hidden>
-    <div class="alloc-head">
-      <h2>สัดส่วนการลงทุน</h2>
-    </div>
-    <div class="alloc-body">
-      <canvas id="allocChart" width="220" height="220"></canvas>
-      <ul class="alloc-legend" id="allocLegend"></ul>
-    </div>
-  </section>
-
-  <!-- ============ CONTROLS ============ -->
-  <section class="controls-row">
-    <div class="pill-group" id="filterTabs" role="tablist" aria-label="กรองตามประเภทสินทรัพย์">
-      <button class="pill-tab is-active" data-type="all" role="tab" aria-selected="true">ทั้งหมด</button>
-      <button class="pill-tab" data-type="หุ้น" role="tab" aria-selected="false">หุ้น</button>
-      <button class="pill-tab" data-type="ทอง" role="tab" aria-selected="false">ทอง</button>
-      <button class="pill-tab" data-type="คริปโต" role="tab" aria-selected="false">คริปโต</button>
-      <button class="pill-tab" data-type="อื่นๆ" role="tab" aria-selected="false">อื่นๆ</button>
-    </div>
-    <div class="search-pill">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>
-      <input type="text" id="searchInput" placeholder="ค้นหาชื่อสินทรัพย์...">
-    </div>
-  </section>
-
-  <!-- ============ STATE MESSAGES ============ -->
-  <div id="statusMessage" class="status-message" hidden></div>
-
-  <!-- ============ ASSET LIST ============ -->
-  <div class="list-head" id="listHead">
-    <span id="listCount">0 สินทรัพย์</span>
-    <span class="list-head__col">มูลค่า/กำไรขาดทุน</span>
+<!-- ============ NAVIGATION (bottom bar on mobile, sticky pills on desktop) ============ -->
+<nav class="tabbar" aria-label="เมนูหลัก">
+  <div class="tabbar-inner">
+    <a href="#overview" class="tab" data-view="overview">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12A9 9 0 1 1 12 3v9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/></svg>
+      <span>ภาพรวม</span>
+    </a>
+    <a href="#holdings" class="tab" data-view="holdings">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9h10M7 13h10M7 17h6"/></svg>
+      <span>สินทรัพย์</span>
+    </a>
+    <a href="#valuation" class="tab" data-view="valuation">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18"/><path d="M5 7h14"/><path d="M5 7l-3 7a4 4 0 0 0 6 0z"/><path d="M19 7l-3 7a4 4 0 0 0 6 0z"/></svg>
+      <span>ประเมินมูลค่า</span>
+    </a>
+    <a href="#ledger" class="tab" data-view="ledger">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <span>รายการ</span>
+    </a>
   </div>
-  <section class="asset-list" id="assetList" aria-live="polite">
-    <!-- injected by script.js -->
+</nav>
+
+<main class="wrap main" id="main">
+
+  <!-- status / error banner -->
+  <div class="banner" id="banner" role="status" hidden></div>
+
+  <!-- ============ VIEW: OVERVIEW ============ -->
+  <section class="view" id="view-overview" data-view="overview" aria-label="ภาพรวม">
+    <div class="overview-grid">
+      <div class="col">
+        <article class="hero-card" id="heroCard" aria-label="มูลค่าพอร์ตรวม">
+          <div class="skeleton skeleton--label"></div>
+          <div class="skeleton skeleton--big"></div>
+          <div class="skeleton skeleton--line"></div>
+        </article>
+        <article class="card" id="goalCard">
+          <div class="skeleton skeleton--line"></div>
+          <div class="skeleton skeleton--bar"></div>
+        </article>
+        <article class="card" id="nextCard" hidden></article>
+      </div>
+      <div class="col">
+        <article class="card" id="allocCard">
+          <header class="card-head">
+            <h2>สัดส่วนการลงทุน</h2>
+            <span class="card-sub">จริง เทียบ เป้าหมาย</span>
+          </header>
+          <div class="alloc-body">
+            <div class="donut-wrap">
+              <canvas id="allocChart" aria-hidden="true"></canvas>
+              <div class="donut-center" id="donutCenter"></div>
+            </div>
+            <ul class="alloc-legend" id="allocLegend"></ul>
+          </div>
+        </article>
+        <article class="card" id="moversCard" hidden></article>
+      </div>
+    </div>
   </section>
 
-  <div id="emptyState" class="empty-state" hidden>
-    <p>ยังไม่มีรายการในหมวดนี้</p>
-  </div>
+  <!-- ============ VIEW: HOLDINGS ============ -->
+  <section class="view" id="view-holdings" data-view="holdings" aria-label="สินทรัพย์" hidden>
+    <div class="controls">
+      <div class="pill-group" id="groupTabs" role="tablist" aria-label="กรองตามกลุ่ม"></div>
+      <div class="controls-row">
+        <label class="search-pill">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>
+          <span class="sr-only">ค้นหา</span>
+          <input type="search" id="searchInput" placeholder="ค้นหา Ticker…" autocomplete="off">
+        </label>
+        <label class="select-pill">
+          <span class="sr-only">เรียงตาม</span>
+          <select id="sortSelect">
+            <option value="value">มูลค่าสูงสุด</option>
+            <option value="gain">กำไร % มากสุด</option>
+            <option value="loss">ขาดทุน % มากสุด</option>
+            <option value="gap">ต่ำกว่าเป้ามากสุด</option>
+            <option value="name">ชื่อ A–Z</option>
+          </select>
+        </label>
+      </div>
+    </div>
+    <div class="list-head">
+      <span id="listCount">–</span>
+      <span>มูลค่า · กำไร/ขาดทุน</span>
+    </div>
+    <div class="asset-list" id="assetList"></div>
+    <p class="empty-state" id="emptyState" hidden>ไม่พบสินทรัพย์ที่ค้นหา</p>
+  </section>
 
-  <p class="footnote">
-    ข้อมูลอัปเดตจาก Google Sheets แบบเรียลไทม์ · มุมมองสาธารณะแสดงเฉพาะชื่อและประเภทสินทรัพย์ ไม่แสดงจำนวนเงินหรือมูลค่าที่ถือครอง
-  </p>
+  <!-- ============ VIEW: VALUATION ============ -->
+  <section class="view" id="view-valuation" data-view="valuation" aria-label="ประเมินมูลค่า" hidden>
+    <article class="card intro-card">
+      <header class="card-head">
+        <h2>ประเมินมูลค่าหุ้น</h2>
+        <span class="card-sub">Intrinsic Value · Margin of Safety</span>
+      </header>
+      <p class="intro-text">มูลค่าที่แท้จริงเฉลี่ยจาก 3 วิธี (DCF จากกำไร, สูตร Graham, EPS × P/E ที่เหมาะสม) แล้วหักส่วนเผื่อความปลอดภัยเป็นราคาที่ควรซื้อ ตัวเลขทั้งหมดมาจากแท็บ "ประเมินมูลค่า" ในชีต</p>
+      <div class="chip-row" id="valAssumptions"></div>
+    </article>
+    <div class="val-grid" id="valGrid"></div>
+    <p class="disclaimer">ผลลัพธ์ขึ้นกับสมมติฐานอัตราเติบโตและ P/E ที่ตั้งไว้ในชีตเป็นหลัก ใช้ประกอบการคิดเท่านั้น ไม่ใช่คำแนะนำให้ซื้อหรือขาย</p>
+  </section>
+
+  <!-- ============ VIEW: LEDGER ============ -->
+  <section class="view" id="view-ledger" data-view="ledger" aria-label="รายการซื้อขาย" hidden>
+    <div class="stat-row" id="ledgerSummary"></div>
+    <div class="controls-row">
+      <label class="search-pill">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>
+        <span class="sr-only">ค้นหารายการ</span>
+        <input type="search" id="ledgerSearch" placeholder="ค้นหา Ticker หรือหมายเหตุ…" autocomplete="off">
+      </label>
+    </div>
+    <div class="asset-list" id="ledgerList"></div>
+    <p class="empty-state" id="ledgerEmpty" hidden>ไม่พบรายการ</p>
+  </section>
+
+  <footer class="site-footer">
+    <p class="footnote">ข้อมูลดึงจาก Google Sheets ทุกครั้งที่เปิดหน้าและทุก 5 นาที · ราคาจาก Google Finance อาจล่าช้าราว 20 นาที · ค่าเงินบาทคำนวณด้วยเรทที่ตั้งไว้ในชีต</p>
+    <div class="footer-links">
+      <a href="#" id="sheetLink" class="back-link" target="_blank" rel="noopener">เปิด Google Sheet ↗</a>
+      <a href="https://noppawit1480-byte.github.io/Portfolio/" class="back-link">← กลับสู่ Portfolio</a>
+    </div>
+  </footer>
 </main>
-
-<footer class="site-footer">
-  <div class="wrap">
-    <a href="https://noppawit1480-byte.github.io/Portfolio/" class="back-link">← กลับสู่ Portfolio</a>
-  </div>
-</footer>
-
-<!-- ============ OWNER LOGIN MODAL ============ -->
-<div class="modal-overlay" id="modalOverlay" hidden>
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
-    <button class="modal-close" id="modalClose" type="button" aria-label="ปิด">✕</button>
-    <div class="modal-icon">
-      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="10" width="16" height="10" rx="1.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15" r="1.6" fill="currentColor" stroke="none"/></svg>
-    </div>
-    <h2 id="modalTitle">เข้าสู่มุมมองเจ้าของ</h2>
-    <p class="modal-desc">กรอกรหัสผ่านเพื่อดูจำนวนเงิน ต้นทุน และมูลค่าที่ถือครองทั้งหมด</p>
-    <form id="loginForm">
-      <input type="password" id="ownerKeyInput" placeholder="รหัสผ่าน" autocomplete="current-password" required>
-      <button type="submit" class="pill-btn pill-btn--primary pill-btn--block" id="loginSubmitBtn">ปลดล็อก</button>
-    </form>
-    <p class="modal-error" id="modalError" hidden>รหัสผ่านไม่ถูกต้อง ลองอีกครั้ง</p>
-  </div>
-</div>
 
 <script src="script.js"></script>
 </body>
