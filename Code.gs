@@ -22,7 +22,8 @@ const TAB_VALUATION = "ประเมินมูลค่า";
 /** ตั้ง/เปลี่ยนรหัสแก้ไข: แก้ข้อความด้านล่าง แล้วเลือกฟังก์ชันนี้ กด ▶ Run (ไม่ต้อง deploy ใหม่) */
 function setEditKey() {
   const myKey = "เปลี่ยนรหัสตรงนี้";
-  if (!myKey || myKey === "เปลี่ยนรหัสตรงนี้" || myKey.length < 8) {
+  // เช็กแค่คำขึ้นต้น จะได้ไม่พังถ้าใช้ Find & Replace เปลี่ยนข้อความตัวอย่างทั้งไฟล์
+  if (!myKey || myKey.indexOf("เปลี่ยนรหัส") === 0 || myKey.length < 8) {
     throw new Error("กรุณาตั้งรหัสใหม่อย่างน้อย 8 ตัวอักษร ในบรรทัด const myKey");
   }
   PropertiesService.getScriptProperties().setProperty("EDIT_KEY", myKey);
