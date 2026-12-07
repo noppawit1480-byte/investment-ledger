@@ -141,17 +141,28 @@
   <div class="wrap header-inner">
     <div class="brand">
       <span class="eyebrow">INVESTMENT LEDGER</span>
-      <h1 class="title">ภาพรวมการลงทุน</h1>
-      <p class="updated" id="updatedAt"><span class="live-dot" aria-hidden="true"></span><span id="updatedText">กำลังโหลดข้อมูล…</span></p>
+      <div class="title-row">
+        <h1 class="title">ภาพรวมการลงทุน</h1>
+        <button class="eye-btn" id="privacyBtn" type="button" aria-pressed="false" aria-label="ซ่อนตัวเลข" title="ซ่อนตัวเลข">
+          <svg class="eye-open" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+          <svg class="eye-closed" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.8 10.8 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2M6.6 6.6C3.8 8.4 2 12 2 12s3.5 7 10 7a10.4 10.4 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+        </button>
+      </div>
     </div>
+    <div class="header-meta">
+      <p class="updated" id="updatedAt"><span class="live-dot" aria-hidden="true"></span><span id="updatedText">กำลังโหลดข้อมูล…</span></p>
     <div class="header-actions">
       <div class="seg" id="currencySeg" role="group" aria-label="สกุลเงินที่ใช้แสดงผล">
         <button type="button" data-cur="USD" aria-pressed="true">USD</button>
         <button type="button" data-cur="THB" aria-pressed="false">THB</button>
       </div>
+      <button class="icon-btn" id="editBtn" type="button" aria-pressed="false" aria-label="โหมดแก้ไขข้อมูล" title="เพิ่ม/แก้ไข/ลบ ข้อมูล">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+      </button>
       <button class="icon-btn" id="refreshBtn" type="button" aria-label="ดึงข้อมูลใหม่" title="ดึงข้อมูลใหม่">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
       </button>
+    </div>
     </div>
   </div>
 </header>
@@ -179,6 +190,14 @@
 </nav>
 
 <main class="wrap main" id="main">
+
+  <!-- edit mode bar -->
+  <div class="edit-bar" id="editBar" hidden>
+    <span class="edit-bar__dot" aria-hidden="true"></span>
+    <span class="edit-bar__text">โหมดแก้ไข · เปลี่ยนแปลงจะบันทึกลง Google Sheet ทันที</span>
+    <button type="button" class="link-btn" data-act="edit-setup">ตั้งค่า</button>
+    <button type="button" class="link-btn" data-act="edit-exit">ปิด</button>
+  </div>
 
   <!-- status / error banner -->
   <div class="banner" id="banner" role="status" hidden></div>
@@ -227,6 +246,7 @@
           <span class="sr-only">ค้นหา</span>
           <input type="search" id="searchInput" placeholder="ค้นหา Ticker…" autocomplete="off">
         </label>
+        <button type="button" class="add-btn edit-only" data-act="holding-add" aria-label="เพิ่มหุ้น"><span class="add-btn__plus" aria-hidden="true">+</span><span class="add-btn__text">เพิ่มหุ้น</span></button>
         <label class="select-pill">
           <span class="sr-only">เรียงตาม</span>
           <select id="sortSelect">
@@ -270,6 +290,7 @@
         <span class="sr-only">ค้นหารายการ</span>
         <input type="search" id="ledgerSearch" placeholder="ค้นหา Ticker หรือหมายเหตุ…" autocomplete="off">
       </label>
+      <button type="button" class="add-btn edit-only" data-act="trade-add" aria-label="เพิ่มรายการ"><span class="add-btn__plus" aria-hidden="true">+</span><span class="add-btn__text">เพิ่มรายการ</span></button>
     </div>
     <div class="asset-list" id="ledgerList"></div>
     <p class="empty-state" id="ledgerEmpty" hidden>ไม่พบรายการ</p>
@@ -281,8 +302,27 @@
       <a href="#" id="sheetLink" class="back-link" target="_blank" rel="noopener">เปิด Google Sheet ↗</a>
       <a href="https://noppawit1480-byte.github.io/Portfolio/" class="back-link">← กลับสู่ Portfolio</a>
     </div>
+    <p class="credits">โลโก้: <a href="https://www.allinvestview.com/tools/ticker-logos/" target="_blank" rel="noopener">Logos by AllInvestView</a> · <a href="https://site.financialmodelingprep.com/" target="_blank" rel="noopener">Financial Modeling Prep</a> · เครื่องหมายการค้าเป็นของเจ้าของแต่ละราย</p>
   </footer>
 </main>
+
+<!-- ============ FORM DIALOG (add / edit / delete) ============ -->
+<dialog class="sheet-dialog" id="dlg" aria-labelledby="dlgTitle">
+  <form id="dlgForm" novalidate>
+    <header class="dlg-head">
+      <h2 id="dlgTitle">แก้ไข</h2>
+      <button type="button" class="dlg-close" data-close aria-label="ปิด">✕</button>
+    </header>
+    <div class="dlg-body" id="dlgBody"></div>
+    <p class="dlg-error" id="dlgError" role="alert" hidden></p>
+    <footer class="dlg-foot">
+      <button type="button" class="btn btn--ghost" data-close>ยกเลิก</button>
+      <button type="submit" class="btn btn--primary" id="dlgSubmit">บันทึก</button>
+    </footer>
+  </form>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
 <script src="script.js"></script>
 </body>

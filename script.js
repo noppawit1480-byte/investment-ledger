@@ -11,17 +11,38 @@ const CONFIG = {
   TAB_LEDGER: "บันทึก",
   TAB_VALUATION: "ประเมินมูลค่า",
   REFRESH_MS: 5 * 60 * 1000, // ดึงข้อมูลใหม่อัตโนมัติทุก 5 นาที
+  // URL ของ Apps Script Web App (Code.gs) สำหรับเพิ่ม/แก้ไข/ลบ ข้อมูล
+  // เว้นว่างได้ แล้วไปวางในหน้าเว็บแทน (ปุ่มดินสอ → ตั้งค่าการเชื่อมต่อ) ซึ่งจะจำไว้เฉพาะเครื่องนั้น
+  API_URL: "",
 };
 
 const SHEET_URL = `https://docs.google.com/spreadsheets/d/${CONFIG.SHEET_ID}/edit`;
-const CACHE_KEY = "ledger-cache-v2";
+const CACHE_KEY = "ledger-cache-v3";
 const PREF_KEY = "ledger-prefs-v2";
+const EDIT_STORE = "ledger-edit-v1";
 const VIEWS = ["overview", "holdings", "valuation", "ledger"];
+const MASK = "••••••";
+const TICKER_RE = /^[A-Z0-9][A-Z0-9.\-]{0,11}$/i;
 
 // สีประจำกลุ่ม — CSS ใช้ค่าเดียวกันผ่านตัวแปร --c ที่ JS ใส่ให้ จึงไม่มีทางสีไม่ตรงกัน
 const GROUP_ORDER = ["เติบโต", "ปันผล", "หุ้นรายตัว", "ทอง"];
 const GROUP_COLOR = { "เติบโต": "#3E8BDB", "ปันผล": "#37D6C4", "หุ้นรายตัว": "#A78BFA", "ทอง": "#F0B94C" };
 const EXTRA_COLORS = ["#F472B6", "#FB923C", "#4ADE80", "#94A3B8"];
+
+// โดเมนของบริษัท/ผู้ออกกองทุน ใช้หาโลโก้ (เพิ่มเองได้ หรือใส่ในคอลัมน์ "โลโก้" ของแท็บพอร์ต)
+const LOGO_DOMAINS = {
+  VOO: "vanguard.com", VT: "vanguard.com", VTI: "vanguard.com",
+  QQQ: "invesco.com", QQQM: "invesco.com",
+  QQQI: "neosfunds.com", SPYI: "neosfunds.com", IAUI: "neosfunds.com", XQQI: "neosfunds.com",
+  JEPQ: "jpmorgan.com", JEPI: "jpmorgan.com",
+  SPY: "ssga.com", GLDM: "ssga.com", GLD: "ssga.com",
+  IAU: "ishares.com", SGOV: "ishares.com", XPAY: "roundhillinvestments.com",
+  NVDA: "nvidia.com", AMZN: "amazon.com", GOOGL: "google.com", GOOG: "google.com",
+  META: "meta.com", ASML: "asml.com", MU: "micron.com", SPCX: "spacex.com",
+  AAPL: "apple.com", MSFT: "microsoft.com", TSLA: "tesla.com", TSM: "tsmc.com",
+  AMD: "amd.com", INTC: "intel.com", DELL: "dell.com", AVGO: "broadcom.com",
+  NFLX: "netflix.com", PLTR: "palantir.com", COST: "costco.com",
+};
 
 const state = {
   data: null,
@@ -30,6 +51,8 @@ const state = {
   loading: false,
   view: "overview",
   cur: "USD",
+  hide: false,
+  edit: false,
   group: "all",
   search: "",
   sort: "value",
@@ -43,6 +66,9 @@ const els = {
   updatedText: $("updatedText"),
   currencySeg: $("currencySeg"),
   refreshBtn: $("refreshBtn"),
+  privacyBtn: $("privacyBtn"),
+  editBtn: $("editBtn"),
+  editBar: $("editBar"),
   banner: $("banner"),
   heroCard: $("heroCard"),
   goalCard: $("goalCard"),
@@ -65,6 +91,13 @@ const els = {
   ledgerList: $("ledgerList"),
   ledgerEmpty: $("ledgerEmpty"),
   sheetLink: $("sheetLink"),
+  dlg: $("dlg"),
+  dlgForm: $("dlgForm"),
+  dlgTitle: $("dlgTitle"),
+  dlgBody: $("dlgBody"),
+  dlgError: $("dlgError"),
+  dlgSubmit: $("dlgSubmit"),
+  toast: $("toast"),
 };
 
 /* =========================================================
@@ -110,6 +143,12 @@ function pctArrow(ratio, dp = 2) {
 const arrow = (n) => (n > 0 ? "↗" : n < 0 ? "↘" : "→");
 const tone = (n) => (!isNum(n) || n === 0 ? "is-flat" : n > 0 ? "is-gain" : "is-loss");
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ซ่อนตัวเลข: ใช้กับยอดเงินและจำนวนหุ้นของเรา (เปอร์เซ็นต์และราคาตลาดยังแสดงตามปกติ)
+const priv = (str) => (state.hide ? MASK : str);
+const privMoney = (n, cur, dp) => priv(formatMoney(n, cur, dp));
+const privShares = (n) => priv(fmtShares(n));
 
 // แยกตัวเลขใหญ่เป็นส่วนจำนวนเต็ม/ทศนิยม เพื่อจัดขนาดตัวอักษรต่างกันในการ์ด hero
 function splitBigNumber(n) {
@@ -138,6 +177,10 @@ function colorOf(group) {
   const extras = state.data ? state.data.groups.map((g) => g.name).filter((n) => !GROUP_COLOR[n]) : [];
   return EXTRA_COLORS[Math.max(0, extras.indexOf(group)) % EXTRA_COLORS.length];
 }
+function todayISO() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
 
 // แสดงเงินตามสกุลที่เลือก (USD เป็นหลัก หรือ THB) พร้อมค่าเทียบเท่าอีกสกุลเป็นข้อความเล็ก
 function fxRate() {
@@ -149,17 +192,77 @@ function showTHB() {
 function money(usd, dp = 2) {
   const r = fxRate();
   if (!isNum(usd)) return { main: "–", hint: "" };
+  if (state.hide) return { main: MASK, hint: "" };
   if (showTHB()) return { main: formatMoney(usd * r, "THB", dp), hint: `≈ ${formatMoney(usd, "USD", dp)}` };
   return { main: formatMoney(usd, "USD", dp), hint: r ? `≈ ${formatMoney(usd * r, "THB", dp)}` : "" };
 }
 function signedMoney(usd, dp = 2) {
+  if (state.hide) return MASK;
   return showTHB() ? formatSignedMoney(usd * fxRate(), "THB", dp) : formatSignedMoney(usd, "USD", dp);
 }
+
+/* =========================================================
+   LOGOS — ลองหลายแหล่งตามลำดับ ถ้าไม่เจอเลยใช้ตัวอักษรย่อแทน
+   ========================================================= */
+const logoState = new Map(); // ticker → index ของแหล่งที่กำลังใช้ / ใช้ได้
+
+function logoField(ticker) {
+  const h = state.data && state.data.holdings.find((x) => x.ticker === ticker);
+  return h ? h.logo : "";
+}
+function logoSources(ticker) {
+  const t = String(ticker || "").toUpperCase();
+  const custom = String(logoField(t) || "").trim();
+  const list = [];
+  let domain = LOGO_DOMAINS[t] || "";
+  if (custom) {
+    if (/^https?:\/\//i.test(custom)) list.push(custom);
+    else domain = custom.replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/.*$/, "");
+  }
+  if (domain) list.push(`https://cdn.tickerlogos.com/${encodeURIComponent(domain)}`);
+  if (TICKER_RE.test(t)) list.push(`https://financialmodelingprep.com/image-stock/${encodeURIComponent(t)}.png`);
+  if (domain) list.push(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`);
+  return [...new Set(list)];
+}
+function avatar(ticker, group, small) {
+  const srcs = logoSources(ticker);
+  const st = logoState.get(ticker) || { i: 0, ok: false };
+  const color = colorOf(group);
+  const cls = `asset-avatar${small ? " asset-avatar--sm" : ""}${st.ok ? " has-logo" : ""}`;
+  const img = st.i < srcs.length
+    ? `<img class="logo-img" src="${escapeHtml(srcs[st.i])}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-ticker="${escapeHtml(ticker)}" data-i="${st.i}">`
+    : "";
+  return `<span class="${cls}" style="--c:${color}" aria-hidden="true"><span class="asset-avatar__txt">${escapeHtml(initials(ticker))}</span>${img}</span>`;
+}
+function nextLogo(img) {
+  const t = img.dataset.ticker;
+  const srcs = logoSources(t);
+  const next = Number(img.dataset.i) + 1;
+  logoState.set(t, { i: next, ok: false });
+  if (next < srcs.length) {
+    img.dataset.i = String(next);
+    img.src = srcs[next];
+  } else {
+    img.remove();
+  }
+}
+document.addEventListener("error", (e) => {
+  const img = e.target;
+  if (img instanceof HTMLImageElement && img.classList.contains("logo-img")) nextLogo(img);
+}, true);
+document.addEventListener("load", (e) => {
+  const img = e.target;
+  if (!(img instanceof HTMLImageElement) || !img.classList.contains("logo-img")) return;
+  if (img.naturalWidth < 8) { nextLogo(img); return; } // บางบริการส่งรูป 1px กลับมาเมื่อหาไม่เจอ
+  logoState.set(img.dataset.ticker, { i: Number(img.dataset.i), ok: true });
+  if (img.parentElement) img.parentElement.classList.add("has-logo");
+}, true);
 
 /* =========================================================
    GOOGLE SHEETS (gviz) READER
    อ่านชีตตรงจากเบราว์เซอร์ ไม่ต้องมี Apps Script / API key
    เงื่อนไข: ชีตต้องแชร์แบบ "Anyone with the link → Viewer"
+   ข้อควรรู้: gviz ตัดแถวว่างทิ้ง จึงห้ามใช้ "แถวว่าง" เป็นจุดสิ้นสุดตาราง
    ========================================================= */
 class SheetError extends Error {
   constructor(kind, message) {
@@ -202,6 +305,8 @@ function rowsOf(table) {
 }
 function cellText(c) {
   if (!c) return "";
+  // วันที่จาก gviz มี v เป็น "Date(2026,10,20)" ให้ใช้ค่าที่จัดรูปแบบแล้ว (f) แทน
+  if (typeof c.v === "string" && c.v.startsWith("Date(") && c.f) return String(c.f).trim();
   if (typeof c.v === "string") return c.v.trim();
   if (c.f !== null && c.f !== undefined) return String(c.f).trim();
   return c.v === null || c.v === undefined ? "" : String(c.v).trim();
@@ -221,6 +326,11 @@ function cellDate(c) {
   if (!c || typeof c.v !== "string") return null;
   const m = c.v.match(/^Date\((\d+),(\d+),(\d+)/);
   return m ? new Date(Number(m[1]), Number(m[2]), Number(m[3])).getTime() : null;
+}
+function isoFromMs(ms) {
+  if (!ms) return "";
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 const norm = (s) => String(s || "").replace(/\s+/g, " ").trim().toLowerCase();
@@ -276,6 +386,7 @@ const HOLDING_COLS = {
   plPct: { names: ["กำไร/ขาดทุน (%)"], idx: 13 },
   actualW: { names: ["สัดส่วนจริง"], idx: 14 },
   symbol: { names: ["รหัสดึงราคา"], idx: 15 },
+  logo: { names: ["โลโก้"], idx: 16 },
 };
 
 function parseSummary(table) {
@@ -306,9 +417,9 @@ function parseHoldings(table) {
   const col = mapColumns(table, HOLDING_COLS, CONFIG.TAB_PORTFOLIO);
   const out = [];
   for (const row of rowsOf(table)) {
-    const ticker = cellText(pick(row, col.ticker));
-    // รายการหุ้นจบที่แถวว่างแรกหรือแถว "รวม"
-    if (!ticker || ticker === "รวม") break;
+    const ticker = cellText(pick(row, col.ticker)).toUpperCase();
+    // รายการหุ้นจบที่แถว "รวม" หรือแถวแรกที่ไม่ใช่ Ticker (เช่น ตารางสรุปตามกลุ่มด้านล่าง)
+    if (ticker === "รวม" || !TICKER_RE.test(ticker)) break;
     const n = (k) => cellNum(pick(row, col[k]));
     const h = {
       ticker,
@@ -327,6 +438,7 @@ function parseHoldings(table) {
       plPct: n("plPct"),
       actualW: n("actualW"),
       symbol: cellText(pick(row, col.symbol)) || ticker,
+      logo: cellText(pick(row, col.logo)),
     };
     if (!isNum(h.plUSD)) h.plUSD = h.valueUSD - h.costUSD;
     if (!isNum(h.plPct)) h.plPct = h.costUSD > 0 ? h.plUSD / h.costUSD : null;
@@ -348,14 +460,15 @@ const LEDGER_COLS = {
   netQty: { names: ["จำนวนหุ้นสุทธิ"], idx: 6 },
   netUSD: { names: ["เงินสุทธิ (USD)", "เงินสุทธิ"], idx: 7 },
   note: { names: ["หมายเหตุ"], idx: 8 },
+  row: { names: ["แถว"], idx: 9 },
 };
 
 function parseLedger(table) {
   const col = mapColumns(table, LEDGER_COLS, CONFIG.TAB_LEDGER);
   const out = [];
   rowsOf(table).forEach((row, i) => {
-    const ticker = cellText(pick(row, col.ticker));
-    if (!ticker) return;
+    const ticker = cellText(pick(row, col.ticker)).toUpperCase();
+    if (!TICKER_RE.test(ticker)) return;
     const side = cellText(pick(row, col.side)) || "ซื้อ";
     const isSell = side === "ขาย";
     const qty = cellNum(pick(row, col.qty));
@@ -365,6 +478,7 @@ function parseLedger(table) {
     if (!isNum(amount) && isNum(qty) && isNum(price)) amount = isSell ? -(qty * price - fee) : qty * price + fee;
     out.push({
       order: i,
+      row: cellNum(pick(row, col.row)), // เลขแถวจริงในชีต ใช้ตอนแก้ไข/ลบ
       ticker,
       side,
       isSell,
@@ -384,6 +498,8 @@ function parseLedger(table) {
 const VALUATION_COLS = {
   ticker: { names: ["Ticker"], idx: 0, required: true },
   price: { names: ["ราคาปัจจุบัน"], idx: 1 },
+  epsAuto: { names: ["EPS 12 เดือน"], idx: 2 },
+  epsManual: { names: ["EPS กรอกเอง"], idx: 3 },
   eps: { names: ["EPS ที่ใช้"], idx: 4 },
   growth: { names: ["การเติบโตกำไร", "การเติบโต"], idx: 5 },
   fairPE: { names: ["P/E ที่เหมาะสม"], idx: 6 },
@@ -401,12 +517,15 @@ function parseValuation(table) {
   const col = mapColumns(table, VALUATION_COLS, CONFIG.TAB_VALUATION);
   const out = [];
   for (const row of rowsOf(table)) {
-    const ticker = cellText(pick(row, col.ticker));
-    if (!ticker) break;
+    const ticker = cellText(pick(row, col.ticker)).toUpperCase();
+    // ตารางจบที่แถวแรกที่ไม่ใช่ Ticker เช่น ข้อความ "วิธีอ่านตาราง" ด้านล่าง
+    if (!TICKER_RE.test(ticker)) break;
     const n = (k) => cellNum(pick(row, col[k]));
     out.push({
       ticker,
       price: n("price"),
+      epsAuto: n("epsAuto"),
+      epsManual: n("epsManual"),
       eps: n("eps"),
       growth: n("growth"),
       fairPE: n("fairPE"),
@@ -446,8 +565,8 @@ async function fetchAll() {
   // อ่านเป็นช่วง ๆ แยกกัน เพราะ gviz เดาชนิดข้อมูลทีละคอลัมน์ ถ้าอ่านทั้งแท็บที่ปนตัวหนังสือกับตัวเลข ค่าบางช่องจะหาย
   const results = await Promise.allSettled([
     gviz(T.TAB_PORTFOLIO, { range: "A2:H4", headers: 0 }),
-    gviz(T.TAB_PORTFOLIO, { range: "A6:P200", headers: 1 }),
-    gviz(T.TAB_LEDGER, { query: "select A,B,C,D,E,F,G,H,I", headers: 1 }),
+    gviz(T.TAB_PORTFOLIO, { range: "A6:Q200", headers: 1 }),
+    gviz(T.TAB_LEDGER, { query: "select A,B,C,D,E,F,G,H,I,J", headers: 1 }),
     gviz(T.TAB_VALUATION, { range: "A2:B5", headers: 0 }),
     gviz(T.TAB_VALUATION, { range: "A8:O60", headers: 1 }),
   ]);
@@ -464,7 +583,7 @@ async function fetchAll() {
     try { ledger = parseLedger(ledgerR.value); } catch (e) { warnings.push(e.message); }
   } else warnings.push(ledgerR.reason.message);
 
-  let valuation = { assumptions: {}, rows: [] };
+  const valuation = { assumptions: {}, rows: [] };
   if (valR.status === "fulfilled") {
     try {
       valuation.rows = parseValuation(valR.value);
@@ -528,10 +647,15 @@ function loadPrefs() {
     const p = JSON.parse(localStorage.getItem(PREF_KEY) || "{}");
     if (p.cur === "USD" || p.cur === "THB") state.cur = p.cur;
     if (p.sort) state.sort = p.sort;
+    state.hide = p.hide === true;
+    state.edit = sessionStorage.getItem("ledger-edit-on") === "1" && !!editCfg().key;
   } catch (e) { /* storage ปิดอยู่ ใช้ค่าตั้งต้น */ }
 }
 function savePrefs() {
-  try { localStorage.setItem(PREF_KEY, JSON.stringify({ cur: state.cur, sort: state.sort })); } catch (e) { /* ignore */ }
+  try {
+    localStorage.setItem(PREF_KEY, JSON.stringify({ cur: state.cur, sort: state.sort, hide: state.hide }));
+    sessionStorage.setItem("ledger-edit-on", state.edit ? "1" : "0");
+  } catch (e) { /* ignore */ }
 }
 function loadCache() {
   try {
@@ -625,22 +749,27 @@ function renderFatal(err) {
 /* =========================================================
    RENDER: OVERVIEW
    ========================================================= */
+const editBtn = (act, label, attrs = "", extra = "") =>
+  `<button type="button" class="mini-btn edit-only ${extra}" data-act="${act}" ${attrs}>${label}</button>`;
+
 function renderHero() {
   const { totals, holdings } = state.data;
   const r = fxRate();
   const big = splitBigNumber(showTHB() ? totals.valueUSD * r : totals.valueUSD);
   const cur = showTHB() ? "THB" : "USD";
-  const altLine = showTHB()
+  let altLine = showTHB()
     ? `≈ ${formatMoney(totals.valueUSD, "USD")}`
     : r ? `≈ ${formatMoney(totals.valueUSD * r, "THB")}` : "";
+  if (state.hide) altLine = "";
   const fxLine = r ? `<span class="hero-fx">1 USD = ${fmtNum(r, 2)} THB</span>` : "";
   const missing = holdings.filter((h) => h.priceMissing && h.shares > 0);
+  const number = state.hide
+    ? `<span class="hero-number__int">${MASK}</span><span class="hero-number__cur">${cur}</span>`
+    : `<span class="hero-number__int">${big.sign}${big.int}</span><span class="hero-number__dec">${big.dec}</span><span class="hero-number__cur">${cur}</span>`;
 
   els.heroCard.innerHTML = `
     <p class="hero-label">มูลค่าพอร์ตทั้งหมด</p>
-    <div class="hero-number">
-      <span class="hero-number__int">${big.sign}${big.int}</span><span class="hero-number__dec">${big.dec}</span><span class="hero-number__cur">${cur}</span>
-    </div>
+    <div class="hero-number">${number}</div>
     <p class="hero-sub">${altLine}${fxLine}</p>
     <div class="hero-stats">
       <div class="hero-stat">
@@ -674,20 +803,23 @@ function renderGoal() {
   els.goalCard.innerHTML = `
     <header class="card-head">
       <h2>เป้าหมายเงินลงทุน</h2>
-      <span class="chip chip--accent">${formatPct(progress)}</span>
+      <span class="card-head__end">
+        ${editBtn("settings", "แก้ไข")}
+        <span class="chip chip--accent">${formatPct(progress)}</span>
+      </span>
     </header>
     <div class="goal-amount">
-      <strong>${fmtNum(invested, 0)}</strong>
-      <span>/ ${formatMoney(s.targetTHB, "THB", 0)}</span>
+      <strong>${priv(fmtNum(invested, 0))}</strong>
+      <span>/ ${privMoney(s.targetTHB, "THB", 0)}</span>
     </div>
     <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct.toFixed(1)}" aria-label="ความคืบหน้าสู่เป้าหมาย">
       <span style="width:${pct}%"></span>
       <i style="left:25%"></i><i style="left:50%"></i><i style="left:75%"></i>
     </div>
     <div class="mini-stats">
-      <div><span>ลงทุนแล้ว</span><b>${formatMoney(invested, "THB", 0)}</b></div>
-      <div><span>เหลืออีก</span><b>${formatMoney(remaining, "THB", 0)}</b></div>
-      ${isNum(s.targetUSD) ? `<div><span>เป้าหมายเป็น USD</span><b>${formatMoney(s.targetUSD, "USD", 0)}</b></div>` : ""}
+      <div><span>ลงทุนแล้ว</span><b>${privMoney(invested, "THB", 0)}</b></div>
+      <div><span>เหลืออีก</span><b>${privMoney(remaining, "THB", 0)}</b></div>
+      ${isNum(s.targetUSD) ? `<div><span>เป้าหมายเป็น USD</span><b>${privMoney(s.targetUSD, "USD", 0)}</b></div>` : ""}
     </div>`;
 }
 
@@ -704,7 +836,7 @@ function renderAllocation() {
   els.donutCenter.innerHTML = `
     <span class="donut-center__label">${escapeHtml(top.name)}</span>
     <span class="donut-center__value">${formatPct(top.actualW)}</span>
-    <span class="donut-center__sub">ของ ${money(totals.valueUSD, 0).main}</span>`;
+    <span class="donut-center__sub">${state.hide ? "ของพอร์ต" : `ของ ${money(totals.valueUSD, 0).main}`}</span>`;
 
   els.allocLegend.innerHTML = groups.map((g) => {
     const diff = g.actualW - g.targetW;
@@ -791,14 +923,14 @@ function renderNextBuy() {
       ${under.map((h) => `
         <li>
           <a class="rank-row" href="#holdings" data-open="${escapeHtml(h.ticker)}">
-            <span class="asset-avatar asset-avatar--sm" style="--c:${colorOf(h.group)}">${escapeHtml(initials(h.ticker))}</span>
+            ${avatar(h.ticker, h.group, true)}
             <span class="rank-id">
               <span class="rank-name">${escapeHtml(h.ticker)}</span>
               <span class="rank-sub">${formatPct(h.actualW)} → เป้า ${formatPct(h.targetW)}</span>
             </span>
             <span class="rank-fig">
               <span class="chip chip--under">ขาด ${formatPct(h.gap)}</span>
-              ${isNum(h.remainingTHB) ? `<span class="rank-hint">เหลือ ${formatMoney(h.remainingTHB, "THB", 0)}</span>` : ""}
+              ${isNum(h.remainingTHB) ? `<span class="rank-hint">เหลือ ${privMoney(h.remainingTHB, "THB", 0)}</span>` : ""}
             </span>
           </a>
         </li>`).join("")}
@@ -819,7 +951,7 @@ function renderMovers() {
   const row = (h) => `
     <li>
       <a class="rank-row" href="#holdings" data-open="${escapeHtml(h.ticker)}">
-        <span class="asset-avatar asset-avatar--sm" style="--c:${colorOf(h.group)}">${escapeHtml(initials(h.ticker))}</span>
+        ${avatar(h.ticker, h.group, true)}
         <span class="rank-id"><span class="rank-name">${escapeHtml(h.ticker)}</span><span class="rank-sub">${signedMoney(h.plUSD)}</span></span>
         <span class="rank-fig"><span class="pct ${tone(h.plPct)}">${pctArrow(h.plPct)}</span></span>
       </a>
@@ -878,13 +1010,13 @@ function renderHoldings() {
     return `
       <div class="asset-row ${open ? "is-open" : ""}" style="--c:${colorOf(h.group)}">
         <button type="button" class="asset-row__main" data-ticker="${escapeHtml(h.ticker)}" aria-expanded="${open}">
-          <span class="asset-avatar">${escapeHtml(initials(h.ticker))}</span>
+          ${avatar(h.ticker, h.group)}
           <span class="asset-row__id">
             <span class="asset-row__name">${escapeHtml(h.ticker)}</span>
             <span class="asset-row__category"><span class="dot"></span>${escapeHtml(h.group)} · ${formatPct(h.actualW)}</span>
           </span>
           <span class="asset-row__mid" aria-hidden="true">
-            <span><small>จำนวนหุ้น</small>${fmtShares(h.shares)}</span>
+            <span><small>จำนวนหุ้น</small>${privShares(h.shares)}</span>
             <span><small>ราคาล่าสุด</small>${h.priceMissing ? "–" : formatMoney(h.price, "USD")}</span>
             <span><small>ต้นทุนรวม</small>${money(h.costUSD).main}</span>
             <span><small>สัดส่วน / เป้า</small>${formatPct(h.actualW)} / ${formatPct(h.targetW)}</span>
@@ -906,10 +1038,16 @@ function holdingDetail(h) {
   const scale = Math.max(h.actualW || 0, h.targetW || 0, 0.0001) * 1.15;
   const prog = isNum(h.progress) ? clamp(h.progress * 100, 0, 100) : null;
   const stat = (label, value) => `<div class="detail-item"><div class="detail-item__label">${label}</div><div class="detail-item__value">${value}</div></div>`;
+  const t = escapeHtml(h.ticker);
 
   return `
+    <div class="edit-actions edit-only">
+      ${editBtn("trade-add", "+ บันทึกซื้อ/ขาย", `data-ticker="${t}"`, "mini-btn--primary")}
+      ${editBtn("holding-edit", "แก้ไขหุ้น", `data-ticker="${t}"`)}
+      ${editBtn("holding-delete", "ลบ", `data-ticker="${t}"`, "mini-btn--danger")}
+    </div>
     <div class="detail-grid">
-      ${stat("จำนวนหุ้น", fmtShares(h.shares))}
+      ${stat("จำนวนหุ้น", privShares(h.shares))}
       ${stat("ราคาล่าสุด", h.priceMissing ? `<span class="is-loss">หาราคาไม่เจอ (${escapeHtml(h.symbol)})</span>` : formatMoney(h.price, "USD"))}
       ${stat("ต้นทุนเฉลี่ย/หุ้น", formatMoney(h.avgCost, "USD"))}
       ${stat("ต้นทุนรวม", money(h.costUSD).main)}
@@ -928,10 +1066,10 @@ function holdingDetail(h) {
     <div class="detail-block">
       <div class="detail-block__head"><span>ลงทุนแล้วเทียบเงินเป้าหมาย</span><span><b>${formatPct(h.progress)}</b></span></div>
       <div class="progress progress--sm"><span style="width:${prog}%"></span></div>
-      <div class="detail-block__foot"><span>${formatMoney(h.investedTHB, "THB", 0)} / ${formatMoney(h.targetTHB, "THB", 0)}</span><span>เหลือ ${formatMoney(h.remainingTHB, "THB", 0)}</span></div>
+      <div class="detail-block__foot"><span>${privMoney(h.investedTHB, "THB", 0)} / ${privMoney(h.targetTHB, "THB", 0)}</span><span>เหลือ ${privMoney(h.remainingTHB, "THB", 0)}</span></div>
     </div>` : ""}
     ${val ? valuationMini(val) : ""}
-    ${trades.length ? `<p class="detail-note">มีบันทึกซื้อขาย ${trades.length} รายการ · <a href="#ledger" data-ledger="${escapeHtml(h.ticker)}">ดูรายการ</a></p>` : ""}`;
+    ${trades.length ? `<p class="detail-note">มีบันทึกซื้อขาย ${trades.length} รายการ · <a href="#ledger" data-ledger="${t}">ดูรายการ</a></p>` : ""}`;
 }
 
 function signalInfo(text) {
@@ -972,7 +1110,9 @@ function renderValuation() {
     ["Margin of Safety", assumptions.mos],
     ["หุ้นกู้ AAA", assumptions.aaa],
   ].filter(([, v]) => isNum(v));
-  els.valAssumptions.innerHTML = chips.map(([k, v]) => `<span class="chip"><span class="chip-k">${k}</span>${formatPct(v)}</span>`).join("");
+  els.valAssumptions.innerHTML = chips.map(([k, v]) => `<span class="chip"><span class="chip-k">${k}</span>${formatPct(v)}</span>`).join("")
+    + editBtn("assumptions-edit", "แก้ไขสมมติฐาน")
+    + editBtn("valuation-add", "+ เพิ่มหุ้นที่จะประเมิน", "", "mini-btn--primary");
 
   if (!rows.length) {
     els.valGrid.innerHTML = `<p class="empty-state">ยังไม่มีข้อมูลในแท็บ "${escapeHtml(CONFIG.TAB_VALUATION)}"</p>`;
@@ -986,16 +1126,21 @@ function renderValuation() {
 function valuationCard(v) {
   const sig = signalInfo(v.signal);
   const h = state.data.holdings.find((x) => x.ticker === v.ticker);
-  const color = h ? colorOf(h.group) : GROUP_COLOR["หุ้นรายตัว"];
+  const t = escapeHtml(v.ticker);
   const head = `
     <header class="val-card__head">
-      <span class="asset-avatar" style="--c:${color}">${escapeHtml(initials(v.ticker))}</span>
+      ${avatar(v.ticker, h ? h.group : "หุ้นรายตัว")}
       <div class="val-card__id">
-        <h3>${escapeHtml(v.ticker)}</h3>
+        <h3>${t}</h3>
         <span>P/E ${fmtMultiple(v.pe)} · เหมาะสม ${fmtMultiple(v.fairPE)}</span>
       </div>
       <span class="signal signal--${sig.kind}">${escapeHtml(sig.title)}</span>
     </header>`;
+  const actions = `
+    <div class="edit-actions edit-only">
+      ${editBtn("valuation-edit", "แก้ไขการประเมิน", `data-ticker="${t}"`)}
+      ${editBtn("valuation-delete", "นำออก", `data-ticker="${t}"`, "mini-btn--danger")}
+    </div>`;
 
   if (!isNum(v.intrinsic) || v.intrinsic <= 0 || !isNum(v.price)) {
     return `
@@ -1006,6 +1151,7 @@ function valuationCard(v) {
           <div><dt>EPS ที่ใช้</dt><dd class="${tone(v.eps)}">${fmtNum(v.eps, 2)}</dd></div>
         </dl>
         <p class="val-note">${escapeHtml(sig.detail || "ประเมินด้วยวิธีกำไรไม่ได้")}</p>
+        ${actions}
       </article>`;
   }
 
@@ -1044,11 +1190,12 @@ function valuationCard(v) {
           <div><dt>DCF จากกำไร</dt><dd>${formatMoney(v.dcf, "USD")}</dd></div>
           <div><dt>สูตร Graham</dt><dd>${formatMoney(v.graham, "USD")}</dd></div>
           <div><dt>EPS × P/E ที่เหมาะสม</dt><dd>${formatMoney(v.peValue, "USD")}</dd></div>
-          <div><dt>EPS ที่ใช้</dt><dd>${fmtNum(v.eps, 2)}</dd></div>
+          <div><dt>EPS ที่ใช้</dt><dd>${fmtNum(v.eps, 2)}${isNum(v.epsManual) ? " (กรอกเอง)" : ""}</dd></div>
           <div><dt>การเติบโต 5 ปีแรก</dt><dd>${formatPct(v.growth)}</dd></div>
         </dl>
       </details>
       ${sig.detail ? `<p class="val-note">${escapeHtml(sig.detail)}</p>` : ""}
+      ${actions}
     </article>`;
 }
 
@@ -1081,17 +1228,27 @@ function renderLedger() {
 
   els.ledgerList.innerHTML = list.map((t) => {
     const m = money(t.amount === null ? null : Math.abs(t.amount));
+    const canEdit = isNum(t.row);
+    const rowAttr = canEdit ? `data-row="${t.row}"` : `disabled title="รีเฟรชหน้าเว็บก่อนแก้ไข"`;
     return `
       <div class="ledger-row" style="--c:${colorOf(groupOf(t.ticker))}">
-        <span class="asset-avatar">${escapeHtml(initials(t.ticker))}</span>
+        ${avatar(t.ticker, groupOf(t.ticker))}
         <span class="asset-row__id">
           <span class="asset-row__name">${escapeHtml(t.ticker)} <span class="side ${t.isSell ? "side--sell" : "side--buy"}">${escapeHtml(t.side)}</span></span>
-          <span class="asset-row__category">${fmtShares(t.qty)} หุ้น @ ${formatMoney(t.price, "USD")}${t.dateText ? ` · ${escapeHtml(t.dateText)}` : ""}</span>
+          <span class="asset-row__category">${privShares(t.qty)} หุ้น @ ${formatMoney(t.price, "USD")}${t.dateText ? ` · ${escapeHtml(t.dateText)}` : ""}</span>
           ${t.note ? `<span class="ledger-note">${escapeHtml(t.note)}</span>` : ""}
         </span>
         <span class="asset-row__figures">
-          <span class="asset-row__value ${t.isSell ? "is-gain" : ""}">${t.isSell ? "+" : ""}${m.main}</span>
-          ${t.fee ? `<span class="asset-row__hint">ค่าธรรมเนียม ${formatMoney(t.fee, "USD")}</span>` : `<span class="asset-row__hint">${m.hint}</span>`}
+          <span class="asset-row__value ${t.isSell ? "is-gain" : ""}">${t.isSell && !state.hide ? "+" : ""}${m.main}</span>
+          ${t.fee && !state.hide ? `<span class="asset-row__hint">ค่าธรรมเนียม ${formatMoney(t.fee, "USD")}</span>` : `<span class="asset-row__hint">${m.hint}</span>`}
+        </span>
+        <span class="row-actions edit-only">
+          <button type="button" class="icon-mini" data-act="trade-edit" ${rowAttr} aria-label="แก้ไขรายการ ${escapeHtml(t.ticker)}">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+          </button>
+          <button type="button" class="icon-mini icon-mini--danger" data-act="trade-delete" ${rowAttr} aria-label="ลบรายการ ${escapeHtml(t.ticker)}">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>
+          </button>
         </span>
       </div>`;
   }).join("");
@@ -1100,12 +1257,23 @@ function renderLedger() {
 /* =========================================================
    MASTER RENDER + ROUTER
    ========================================================= */
+function renderChrome() {
+  document.body.classList.toggle("is-editing", state.edit);
+  document.body.classList.toggle("is-private", state.hide);
+  els.privacyBtn.setAttribute("aria-pressed", String(state.hide));
+  els.privacyBtn.setAttribute("aria-label", state.hide ? "แสดงตัวเลข" : "ซ่อนตัวเลข");
+  els.privacyBtn.title = state.hide ? "แสดงตัวเลข" : "ซ่อนตัวเลข";
+  els.editBtn.setAttribute("aria-pressed", String(state.edit));
+  els.editBar.hidden = !state.edit;
+  els.currencySeg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.cur === state.cur)));
+  els.currencySeg.classList.toggle("is-disabled", fxRate() === null);
+}
+
 function renderAll() {
+  renderChrome();
   if (!state.data) return;
   els.goalCard.hidden = false;
   els.allocCard.hidden = false;
-  els.currencySeg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.cur === state.cur)));
-  els.currencySeg.classList.toggle("is-disabled", fxRate() === null);
   renderHero();
   renderGoal();
   renderAllocation();
@@ -1133,6 +1301,438 @@ function route() {
 }
 
 /* =========================================================
+   EDIT MODE — เขียนข้อมูลกลับไปที่ชีตผ่าน Apps Script (Code.gs)
+   การอ่านยังเป็น gviz ตามเดิม ส่วนการเขียนต้องมีรหัสแก้ไขที่ตั้งไว้ใน Apps Script
+   ========================================================= */
+function editCfg() {
+  try {
+    const c = JSON.parse(localStorage.getItem(EDIT_STORE) || "{}");
+    return { apiUrl: c.apiUrl || CONFIG.API_URL || "", key: c.key || "" };
+  } catch (e) {
+    return { apiUrl: CONFIG.API_URL || "", key: "" };
+  }
+}
+function saveEditCfg(cfg) {
+  try { localStorage.setItem(EDIT_STORE, JSON.stringify(cfg)); } catch (e) { /* ignore */ }
+}
+
+async function api(action, data, cfgOverride) {
+  const cfg = cfgOverride || editCfg();
+  if (!cfg.apiUrl || !cfg.key) throw new Error("ยังไม่ได้ตั้งค่าการเชื่อมต่อสำหรับแก้ไข");
+  let res;
+  try {
+    res = await fetch(cfg.apiUrl, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" }, // text/plain เลี่ยง CORS preflight
+      body: JSON.stringify({ key: cfg.key, action, data }),
+    });
+  } catch (err) {
+    throw new Error("เชื่อมต่อ Apps Script ไม่ได้ ตรวจ URL และการตั้งค่า Who has access: Anyone");
+  }
+  if (!res.ok) throw new Error(`Apps Script ตอบกลับ HTTP ${res.status} (URL อาจผิดหรือ deployment ถูกลบ)`);
+  let json;
+  try { json = await res.json(); } catch (e) { throw new Error("Apps Script ตอบกลับไม่ใช่ข้อมูล JSON ตรวจว่าวางโค้ด Code.gs ล่าสุดแล้ว"); }
+  if (!json.ok) {
+    const err = new Error(json.error || "บันทึกไม่สำเร็จ");
+    err.code = json.code;
+    throw err;
+  }
+  return json.result;
+}
+
+let toastTimer = null;
+function toast(msg, kind = "ok") {
+  els.toast.textContent = msg;
+  els.toast.className = `toast toast--${kind}`;
+  els.toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { els.toast.hidden = true; }, 3200);
+}
+
+let dlgSubmitHandler = null;
+function openDialog({ title, body, submitLabel = "บันทึก", danger = false, onSubmit, onOpen }) {
+  els.dlgTitle.textContent = title;
+  els.dlgBody.innerHTML = body;
+  els.dlgError.hidden = true;
+  els.dlgSubmit.textContent = submitLabel;
+  els.dlgSubmit.disabled = false;
+  els.dlgSubmit.classList.toggle("btn--danger", danger);
+  els.dlgSubmit.classList.toggle("btn--primary", !danger);
+  dlgSubmitHandler = onSubmit;
+  if (typeof els.dlg.showModal === "function") els.dlg.showModal();
+  else els.dlg.setAttribute("open", "");
+  if (onOpen) onOpen(els.dlgBody);
+  const first = els.dlgBody.querySelector("input:not([type=hidden]):not([readonly]), select, textarea");
+  if (first) setTimeout(() => first.focus(), 30);
+}
+function closeDialog() {
+  if (typeof els.dlg.close === "function") els.dlg.close();
+  else els.dlg.removeAttribute("open");
+  dlgSubmitHandler = null;
+}
+function dlgFail(msg) {
+  els.dlgError.textContent = msg;
+  els.dlgError.hidden = false;
+}
+
+els.dlgForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!dlgSubmitHandler) return;
+  if (!els.dlgForm.reportValidity()) return;
+  const label = els.dlgSubmit.textContent;
+  els.dlgSubmit.disabled = true;
+  els.dlgSubmit.textContent = "กำลังบันทึก…";
+  els.dlgError.hidden = true;
+  try {
+    const fd = Object.fromEntries(new FormData(els.dlgForm).entries());
+    const msg = await dlgSubmitHandler(fd);
+    closeDialog();
+    if (msg !== false) {
+      toast(msg || "บันทึกลงชีตแล้ว กำลังอัปเดตข้อมูล…");
+      await sleep(900);
+      load();
+    }
+  } catch (err) {
+    if (err.code === "unauthorized") {
+      const cfg = editCfg();
+      saveEditCfg({ apiUrl: cfg.apiUrl, key: "" });
+    }
+    dlgFail(err.message || "บันทึกไม่สำเร็จ");
+    els.dlgSubmit.disabled = false;
+    els.dlgSubmit.textContent = label;
+  }
+});
+els.dlg.addEventListener("click", (e) => {
+  if (e.target.closest("[data-close]") || e.target === els.dlg) closeDialog();
+});
+
+// ---------- field builders ----------
+const field = (label, input, hint = "") =>
+  `<label class="field"><span class="field__label">${label}</span>${input}${hint ? `<span class="field__hint">${hint}</span>` : ""}</label>`;
+const pctVal = (r) => (isNum(r) ? String(Math.round(r * 10000) / 100) : "");
+const numOrBlank = (s) => (String(s ?? "").trim() === "" ? "" : Number(s));
+function groupOptions() {
+  const names = new Set(GROUP_ORDER.concat(state.data ? state.data.groups.map((g) => g.name) : []));
+  return [...names].map((g) => `<option value="${escapeHtml(g)}"></option>`).join("");
+}
+function holdingOptions(selected) {
+  return state.data.holdings
+    .map((h) => `<option value="${escapeHtml(h.ticker)}" ${h.ticker === selected ? "selected" : ""}>${escapeHtml(h.ticker)} · ${escapeHtml(h.group)}</option>`)
+    .join("");
+}
+
+// ---------- forms ----------
+function openSetup() {
+  const cfg = editCfg();
+  openDialog({
+    title: "ตั้งค่าการแก้ไขข้อมูล",
+    submitLabel: "ทดสอบและบันทึก",
+    body: `
+      <p class="dlg-text">ใช้ครั้งแรกบนเครื่องนี้ ต้องติดตั้ง Apps Script ในชีตก่อน 1 ครั้ง แล้วนำ URL กับรหัสแก้ไขมาใส่ด้านล่าง (เว็บจำไว้เฉพาะเบราว์เซอร์นี้)</p>
+      <details class="dlg-steps">
+        <summary>วิธีติดตั้ง Apps Script</summary>
+        <ol>
+          <li>เปิด <a href="${SHEET_URL}" target="_blank" rel="noopener">Google Sheet</a> → Extensions → Apps Script</li>
+          <li>วางโค้ดจากไฟล์ <a href="https://github.com/noppawit1480-byte/investment-ledger/blob/main/Code.gs" target="_blank" rel="noopener">Code.gs</a> แทนโค้ดเดิมทั้งหมด</li>
+          <li>แก้รหัสในฟังก์ชัน <code>setEditKey</code> → เลือก setEditKey → กด ▶ Run → Allow</li>
+          <li>Deploy → New deployment → Web app · Execute as: <b>Me</b> · Who has access: <b>Anyone</b> → Deploy</li>
+          <li>คัดลอก Web app URL มาวางด้านล่าง</li>
+        </ol>
+      </details>
+      ${field("Web app URL", `<input name="apiUrl" type="url" required placeholder="https://script.google.com/macros/s/…/exec" value="${escapeHtml(cfg.apiUrl)}" autocomplete="off">`)}
+      ${field("รหัสแก้ไข", `<input name="key" type="password" required minlength="8" value="${escapeHtml(cfg.key)}" autocomplete="current-password">`, "รหัสเดียวกับที่ตั้งใน setEditKey")}
+      ${cfg.key ? `<button type="button" class="link-btn link-btn--muted" data-act="forget-edit">ลบการตั้งค่าบนเครื่องนี้</button>` : ""}`,
+    onSubmit: async (fd) => {
+      const next = { apiUrl: fd.apiUrl.trim(), key: fd.key };
+      if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(next.apiUrl)) throw new Error("URL ต้องขึ้นต้นด้วย https://script.google.com/");
+      await api("ping", {}, next);
+      saveEditCfg(next);
+      state.edit = true;
+      savePrefs();
+      renderAll();
+      toast("เชื่อมต่อสำเร็จ เปิดโหมดแก้ไขแล้ว");
+      return false;
+    },
+  });
+}
+
+function openHoldingForm(h) {
+  const isNew = !h;
+  const others = state.data.holdings.filter((x) => !h || x.ticker !== h.ticker).reduce((s, x) => s + (x.targetW || 0), 0);
+  openDialog({
+    title: isNew ? "เพิ่มหุ้น/กองทุน" : `แก้ไข ${h.ticker}`,
+    body: `
+      <div class="field-row">
+        ${field("Ticker", `<input name="ticker" required maxlength="12" pattern="[A-Za-z0-9][A-Za-z0-9.\\-]{0,11}" value="${escapeHtml(h ? h.ticker : "")}" autocapitalize="characters" autocomplete="off" placeholder="เช่น MSFT">`)}
+        ${field("กลุ่ม", `<input name="group" required list="groupList" maxlength="40" value="${escapeHtml(h ? h.group : "")}" placeholder="เลือกหรือพิมพ์ใหม่"><datalist id="groupList">${groupOptions()}</datalist>`)}
+      </div>
+      ${field("สัดส่วนเป้าหมาย (%)", `<input name="targetPct" type="number" required min="0" max="100" step="0.1" inputmode="decimal" value="${pctVal(h ? h.targetW : null)}">`, `<span id="targetSum"></span>`)}
+      ${field("รหัสดึงราคา (Google Finance)", `<input name="symbol" maxlength="30" value="${escapeHtml(h ? h.symbol : "")}" placeholder="เว้นว่าง = ใช้ Ticker" autocomplete="off">`, "ถ้าราคาไม่ขึ้น ใส่ชื่อตลาดนำหน้า เช่น NASDAQ:QQQM, BATS:SPYI")}
+      ${field("โลโก้ (ไม่บังคับ)", `<input name="logo" maxlength="300" value="${escapeHtml(h ? h.logo : "")}" placeholder="เช่น microsoft.com หรือลิงก์รูป" autocomplete="off">`, "เว้นว่างได้ เว็บจะหาโลโก้จาก Ticker เอง")}
+      ${isNew ? `<label class="check"><input type="checkbox" name="addValuation" value="1"> เพิ่มในหน้าประเมินมูลค่าด้วย (เหมาะกับหุ้นรายตัว)</label>` : ""}
+      ${!isNew && h.ticker ? `<p class="field__hint">ถ้าเปลี่ยน Ticker เว็บจะเปลี่ยนชื่อในแท็บบันทึกและประเมินมูลค่าให้ด้วย</p>` : ""}`,
+    onOpen: (root) => {
+      const input = root.querySelector("[name=targetPct]");
+      const out = root.querySelector("#targetSum");
+      const upd = () => {
+        const total = others + (Number(input.value) || 0) / 100;
+        out.textContent = `รวมเป้าหมายทั้งพอร์ตจะเป็น ${formatPct(total)}${Math.abs(total - 1) > 0.0005 ? " (ควรรวมได้ 100%)" : " ✓"}`;
+        out.classList.toggle("is-warn", Math.abs(total - 1) > 0.0005);
+      };
+      input.addEventListener("input", upd);
+      upd();
+      const g = root.querySelector("[name=group]");
+      const chk = root.querySelector("[name=addValuation]");
+      if (chk) g.addEventListener("input", () => { chk.checked = g.value.trim() === "หุ้นรายตัว"; });
+    },
+    onSubmit: async (fd) => {
+      const data = {
+        ticker: fd.ticker.trim().toUpperCase(),
+        group: fd.group.trim(),
+        targetW: Number(fd.targetPct) / 100,
+        symbol: fd.symbol.trim(),
+        logo: fd.logo.trim(),
+      };
+      if (isNew) {
+        data.addValuation = fd.addValuation === "1";
+        await api("holding.add", data);
+        state.openTicker = data.ticker;
+        return `เพิ่ม ${data.ticker} แล้ว ราคาอาจใช้เวลาสักครู่กว่าจะขึ้น`;
+      }
+      data.original = h.ticker;
+      await api("holding.update", data);
+      state.openTicker = data.ticker;
+      logoState.delete(h.ticker);
+      logoState.delete(data.ticker);
+      return `บันทึก ${data.ticker} แล้ว`;
+    },
+  });
+}
+
+function openHoldingDelete(h) {
+  const trades = state.data.ledger.filter((t) => t.ticker === h.ticker).length;
+  const inVal = state.data.valuation.rows.some((v) => v.ticker === h.ticker);
+  openDialog({
+    title: `ลบ ${h.ticker} ออกจากพอร์ต?`,
+    submitLabel: "ลบ",
+    danger: true,
+    body: `
+      <p class="dlg-text">แถวของ ${escapeHtml(h.ticker)} ในแท็บพอร์ตจะถูกลบ ยอดรวมและกราฟจะคำนวณใหม่ (ย้อนกลับได้จาก File → Version history ในชีต)</p>
+      ${trades ? `<label class="check"><input type="checkbox" name="deleteTrades" value="1"> ลบประวัติซื้อขายของ ${escapeHtml(h.ticker)} ด้วย (${trades} รายการ)</label>` : ""}
+      ${inVal ? `<label class="check"><input type="checkbox" name="deleteValuation" value="1" checked> นำออกจากหน้าประเมินมูลค่าด้วย</label>` : ""}`,
+    onSubmit: async (fd) => {
+      await api("holding.delete", { ticker: h.ticker, deleteTrades: fd.deleteTrades === "1", deleteValuation: fd.deleteValuation === "1" });
+      state.openTicker = null;
+      return `ลบ ${h.ticker} แล้ว`;
+    },
+  });
+}
+
+function openTradeForm(t, presetTicker) {
+  const isNew = !t;
+  if (!state.data.holdings.length) { toast("ต้องเพิ่มหุ้นในพอร์ตก่อน", "warn"); return; }
+  const ticker = t ? t.ticker : presetTicker || state.data.holdings[0].ticker;
+  const h = state.data.holdings.find((x) => x.ticker === ticker);
+  const side = t ? t.side : "ซื้อ";
+  openDialog({
+    title: isNew ? "บันทึกการซื้อ/ขาย" : `แก้ไขรายการ ${t.ticker}`,
+    body: `
+      <div class="seg seg--wide" role="radiogroup" aria-label="ประเภท">
+        <label><input type="radio" name="side" value="ซื้อ" ${side !== "ขาย" ? "checked" : ""}><span>ซื้อ</span></label>
+        <label><input type="radio" name="side" value="ขาย" ${side === "ขาย" ? "checked" : ""}><span>ขาย</span></label>
+      </div>
+      <div class="field-row">
+        ${field("Ticker", `<select name="ticker" required>${holdingOptions(ticker)}</select>`)}
+        ${field("วันที่", `<input name="date" type="date" value="${t ? isoFromMs(t.dateMs) : todayISO()}">`)}
+      </div>
+      <div class="field-row">
+        ${field("ราคาต่อหุ้น (USD)", `<input name="price" type="number" required min="0" step="any" inputmode="decimal" value="${t && isNum(t.price) ? t.price : h && !h.priceMissing ? h.price : ""}">`)}
+        ${field("จำนวนเงิน (USD)", `<input name="amount" type="number" min="0" step="any" inputmode="decimal" value="${t && isNum(t.qty) && isNum(t.price) ? Math.round(t.qty * t.price * 100) / 100 : ""}" placeholder="ไม่บังคับ">`)}
+      </div>
+      <div class="field-row">
+        ${field("จำนวนหุ้น", `<input name="qty" type="number" required min="0" step="any" inputmode="decimal" value="${t && isNum(t.qty) ? t.qty : ""}">`, "ใส่จำนวนเงินแทนได้ ระบบคำนวณหุ้นให้")}
+        ${field("ค่าธรรมเนียม (USD)", `<input name="fee" type="number" min="0" step="any" inputmode="decimal" value="${t && t.fee ? t.fee : 0}">`)}
+      </div>
+      ${field("หมายเหตุ", `<input name="note" maxlength="300" value="${escapeHtml(t ? t.note : "")}" placeholder="เช่น DCA ธ.ค.">`)}
+      <p class="calc-line" id="tradeCalc"></p>`,
+    onOpen: (root) => {
+      const q = (n) => root.querySelector(`[name=${n}]`);
+      const out = root.querySelector("#tradeCalc");
+      const show = () => {
+        const qty = Number(q("qty").value), price = Number(q("price").value), fee = Number(q("fee").value) || 0;
+        out.textContent = qty > 0 && price > 0 ? `รวม ${formatMoney(qty * price + (q("side") && root.querySelector("[name=side]:checked").value === "ขาย" ? -fee : fee), "USD")}` : "";
+      };
+      const fromAmount = () => {
+        const amount = Number(q("amount").value), price = Number(q("price").value);
+        if (amount > 0 && price > 0) q("qty").value = String(Math.round((amount / price) * 1e7) / 1e7);
+        show();
+      };
+      q("amount").addEventListener("input", fromAmount);
+      q("price").addEventListener("input", () => (Number(q("amount").value) > 0 ? fromAmount() : show()));
+      q("qty").addEventListener("input", () => { q("amount").value = ""; show(); });
+      q("fee").addEventListener("input", show);
+      root.querySelectorAll("[name=side]").forEach((r) => r.addEventListener("change", show));
+      q("ticker").addEventListener("change", () => {
+        const hh = state.data.holdings.find((x) => x.ticker === q("ticker").value);
+        if (isNew && hh && !hh.priceMissing) { q("price").value = hh.price; fromAmount(); }
+      });
+      show();
+    },
+    onSubmit: async (fd) => {
+      const data = {
+        side: fd.side,
+        ticker: fd.ticker,
+        date: fd.date,
+        qty: Number(fd.qty),
+        price: Number(fd.price),
+        fee: Number(fd.fee) || 0,
+        note: fd.note.trim(),
+      };
+      if (!(data.qty > 0)) throw new Error("จำนวนหุ้นต้องมากกว่า 0");
+      if (isNew) {
+        await api("trade.add", data);
+        return `บันทึกการ${data.side} ${data.ticker} แล้ว`;
+      }
+      await api("trade.update", { ...data, row: t.row, expect: { ticker: t.ticker } });
+      return "แก้ไขรายการแล้ว";
+    },
+  });
+}
+
+function openTradeDelete(t) {
+  openDialog({
+    title: "ลบรายการนี้?",
+    submitLabel: "ลบ",
+    danger: true,
+    body: `<p class="dlg-text">${escapeHtml(t.side)} ${escapeHtml(t.ticker)} ${privShares(t.qty)} หุ้น @ ${formatMoney(t.price, "USD")}${t.dateText ? ` · ${escapeHtml(t.dateText)}` : ""}<br>จำนวนหุ้นและต้นทุนในพอร์ตจะคำนวณใหม่</p>`,
+    onSubmit: async () => {
+      await api("trade.delete", { row: t.row, expect: { ticker: t.ticker } });
+      return "ลบรายการแล้ว";
+    },
+  });
+}
+
+function openValuationForm(v) {
+  openDialog({
+    title: `ประเมินมูลค่า ${v.ticker}`,
+    body: `
+      <div class="field-row">
+        ${field("การเติบโตกำไร 5 ปีแรก (%)", `<input name="growthPct" type="number" required min="-50" max="100" step="0.5" inputmode="decimal" value="${pctVal(v.growth)}">`)}
+        ${field("P/E ที่เหมาะสม", `<input name="fairPE" type="number" required min="1" max="500" step="0.5" inputmode="decimal" value="${isNum(v.fairPE) ? v.fairPE : ""}">`)}
+      </div>
+      ${field("EPS กรอกเอง (ไม่บังคับ)", `<input name="epsManual" type="number" step="any" inputmode="decimal" value="${isNum(v.epsManual) ? v.epsManual : ""}" placeholder="เว้นว่าง = ใช้ EPS จาก Google Finance">`, `EPS จาก Google Finance ตอนนี้: ${fmtNum(v.epsAuto, 2)} · หุ้นวัฏจักรควรใส่ EPS เฉลี่ยหลายปี`)}`,
+    onSubmit: async (fd) => {
+      await api("valuation.update", {
+        ticker: v.ticker,
+        growth: Number(fd.growthPct) / 100,
+        fairPE: Number(fd.fairPE),
+        epsManual: numOrBlank(fd.epsManual),
+      });
+      return `บันทึกสมมติฐานของ ${v.ticker} แล้ว`;
+    },
+  });
+}
+
+function openValuationAdd() {
+  const existing = new Set(state.data.valuation.rows.map((v) => v.ticker));
+  const options = state.data.holdings.filter((h) => !existing.has(h.ticker));
+  if (!options.length) { toast("หุ้นทุกตัวในพอร์ตอยู่ในหน้าประเมินมูลค่าแล้ว", "warn"); return; }
+  openDialog({
+    title: "เพิ่มหุ้นที่จะประเมินมูลค่า",
+    body: `
+      ${field("Ticker", `<select name="ticker" required>${options.map((h) => `<option value="${escapeHtml(h.ticker)}">${escapeHtml(h.ticker)} · ${escapeHtml(h.group)}</option>`).join("")}</select>`, "การประเมินด้วยกำไรเหมาะกับหุ้นรายตัว ไม่เหมาะกับ ETF")}
+      <div class="field-row">
+        ${field("การเติบโตกำไร 5 ปีแรก (%)", `<input name="growthPct" type="number" required min="-50" max="100" step="0.5" value="10">`)}
+        ${field("P/E ที่เหมาะสม", `<input name="fairPE" type="number" required min="1" max="500" step="0.5" value="20">`)}
+      </div>`,
+    onSubmit: async (fd) => {
+      await api("valuation.add", { ticker: fd.ticker, growth: Number(fd.growthPct) / 100, fairPE: Number(fd.fairPE) });
+      return `เพิ่ม ${fd.ticker} ในหน้าประเมินมูลค่าแล้ว`;
+    },
+  });
+}
+
+function openValuationDelete(v) {
+  openDialog({
+    title: `นำ ${v.ticker} ออกจากการประเมิน?`,
+    submitLabel: "นำออก",
+    danger: true,
+    body: `<p class="dlg-text">ลบแถว ${escapeHtml(v.ticker)} ในแท็บประเมินมูลค่า หุ้นในพอร์ตไม่ถูกลบ</p>`,
+    onSubmit: async () => {
+      await api("valuation.delete", { ticker: v.ticker });
+      return `นำ ${v.ticker} ออกแล้ว`;
+    },
+  });
+}
+
+function openAssumptionsForm() {
+  const a = state.data.valuation.assumptions;
+  openDialog({
+    title: "สมมติฐานการประเมินมูลค่า",
+    body: `
+      <div class="field-row">
+        ${field("Discount rate (%)", `<input name="discount" type="number" required min="1" max="100" step="0.1" value="${pctVal(a.discount)}">`, "ผลตอบแทนที่ต้องการต่อปี")}
+        ${field("เติบโตระยะยาว (%)", `<input name="terminal" type="number" required min="-5" max="20" step="0.1" value="${pctVal(a.terminal)}">`, "หลังปีที่ 5")}
+      </div>
+      <div class="field-row">
+        ${field("Margin of Safety (%)", `<input name="mos" type="number" required min="0" max="90" step="1" value="${pctVal(a.mos)}">`)}
+        ${field("ผลตอบแทนหุ้นกู้ AAA (%)", `<input name="aaa" type="number" required min="0.1" max="100" step="0.1" value="${pctVal(a.aaa)}">`, "ใช้ในสูตร Graham")}
+      </div>`,
+    onSubmit: async (fd) => {
+      await api("assumptions.update", {
+        discount: Number(fd.discount) / 100,
+        terminal: Number(fd.terminal) / 100,
+        mos: Number(fd.mos) / 100,
+        aaa: Number(fd.aaa) / 100,
+      });
+      return "บันทึกสมมติฐานแล้ว";
+    },
+  });
+}
+
+function openSettingsForm() {
+  const s = state.data.summary;
+  openDialog({
+    title: "เป้าหมายและอัตราแลกเปลี่ยน",
+    body: `
+      ${field("ทุนเป้าหมาย (บาท)", `<input name="targetTHB" type="number" required min="1" step="any" inputmode="decimal" value="${isNum(s.targetTHB) ? s.targetTHB : ""}">`)}
+      ${field("อัตราแลกเปลี่ยน Dime (บาท/USD)", `<input name="rate" type="number" required min="1" max="1000" step="0.01" inputmode="decimal" value="${isNum(s.rate) ? s.rate : ""}">`, "ดูเรทล่าสุดได้ในแอป Dime")}`,
+    onSubmit: async (fd) => {
+      await api("settings.update", { targetTHB: Number(fd.targetTHB), rate: Number(fd.rate) });
+      return "บันทึกเป้าหมาย/เรทแล้ว";
+    },
+  });
+}
+
+const findHolding = (t) => state.data.holdings.find((h) => h.ticker === t);
+const findValuation = (t) => state.data.valuation.rows.find((v) => v.ticker === t);
+const findTrade = (row) => state.data.ledger.find((x) => Number(x.row) === Number(row));
+
+const ACT = {
+  "holding-add": () => openHoldingForm(null),
+  "holding-edit": (b) => { const h = findHolding(b.dataset.ticker); if (h) openHoldingForm(h); },
+  "holding-delete": (b) => { const h = findHolding(b.dataset.ticker); if (h) openHoldingDelete(h); },
+  "trade-add": (b) => openTradeForm(null, b.dataset.ticker),
+  "trade-edit": (b) => { const t = findTrade(b.dataset.row); if (t) openTradeForm(t); },
+  "trade-delete": (b) => { const t = findTrade(b.dataset.row); if (t) openTradeDelete(t); },
+  "valuation-add": () => openValuationAdd(),
+  "valuation-edit": (b) => { const v = findValuation(b.dataset.ticker); if (v) openValuationForm(v); },
+  "valuation-delete": (b) => { const v = findValuation(b.dataset.ticker); if (v) openValuationDelete(v); },
+  "assumptions-edit": () => openAssumptionsForm(),
+  "settings": () => openSettingsForm(),
+  "edit-setup": () => openSetup(),
+  "edit-exit": () => { state.edit = false; savePrefs(); renderChrome(); },
+  "forget-edit": () => {
+    saveEditCfg({ apiUrl: "", key: "" });
+    state.edit = false;
+    savePrefs();
+    closeDialog();
+    renderChrome();
+    toast("ลบการตั้งค่าบนเครื่องนี้แล้ว");
+  },
+};
+
+/* =========================================================
    EVENTS
    ========================================================= */
 window.addEventListener("hashchange", route);
@@ -1145,9 +1745,31 @@ els.currencySeg.addEventListener("click", (e) => {
   renderAll();
 });
 
+els.privacyBtn.addEventListener("click", () => {
+  state.hide = !state.hide;
+  savePrefs();
+  renderAll();
+});
+
+els.editBtn.addEventListener("click", () => {
+  const cfg = editCfg();
+  if (!cfg.apiUrl || !cfg.key) { openSetup(); return; }
+  state.edit = !state.edit;
+  savePrefs();
+  renderChrome();
+  if (state.edit) toast("โหมดแก้ไข: กดปุ่มบนรายการเพื่อเพิ่ม แก้ไข หรือลบ");
+});
+
 els.refreshBtn.addEventListener("click", () => load());
 
 document.addEventListener("click", (e) => {
+  const actBtn = e.target.closest("[data-act]");
+  if (actBtn && ACT[actBtn.dataset.act]) {
+    if (!state.data && actBtn.dataset.act !== "edit-setup" && actBtn.dataset.act !== "forget-edit") return;
+    e.preventDefault();
+    ACT[actBtn.dataset.act](actBtn);
+    return;
+  }
   const retry = e.target.closest("[data-action='retry']");
   if (retry) {
     load();
@@ -1217,7 +1839,7 @@ document.addEventListener("visibilitychange", () => {
   if (!state.updatedAt || Date.now() - state.updatedAt.getTime() > CONFIG.REFRESH_MS) load();
 });
 setInterval(() => {
-  if (document.visibilityState === "visible") load();
+  if (document.visibilityState === "visible" && !els.dlg.open) load();
 }, CONFIG.REFRESH_MS);
 
 /* =========================================================
@@ -1226,6 +1848,7 @@ setInterval(() => {
 (function init() {
   els.sheetLink.href = SHEET_URL;
   loadPrefs();
+  renderChrome();
   const cached = loadCache();
   if (cached) {
     state.data = cached.data;
