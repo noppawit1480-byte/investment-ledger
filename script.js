@@ -862,9 +862,48 @@ function renderAllocation() {
           <span class="wbar__target" style="left:${clamp((g.targetW / scale) * 100, 0, 100)}%"></span>
         </div>
         <div class="legend-meta"><span>${money(g.valueUSD).main}</span><span>เป้า ${formatPct(g.targetW)}</span></div>
+        ${groupSplit(g)}
       </li>`;
   }).join("");
 }
+
+// แบ่งเปอร์เซ็นภายในกลุ่ม: แต่ละตัวคิดเป็นกี่ % ของกลุ่ม (เป้าหมาย เทียบ ถือจริง)
+function groupSplit(g) {
+  const members = state.data.holdings.filter((h) => h.group === g.name);
+  if (!members.length) return "";
+  const tSum = members.reduce((s, h) => s + (h.targetW || 0), 0);
+  const vSum = members.reduce((s, h) => s + (h.valueUSD || 0), 0);
+  const rows = members
+    .map((h) => ({ h, t: tSum > 0 ? (h.targetW || 0) / tSum : 0, a: vSum > 0 ? (h.valueUSD || 0) / vSum : 0 }))
+    .sort((x, y) => y.t - x.t || y.a - x.a)
+    .map(({ h, t, a }) => {
+      const scale = Math.max(t, a, 0.0001) * 1.15;
+      return `
+        <li>
+          <div class="split-top">
+            <span class="split-ticker">${escapeHtml(h.ticker)}</span>
+            <span class="split-port">${formatPct(h.targetW)} ของพอร์ต</span>
+            <span class="split-pct"><b>${formatPct(t)}</b> <small>จริง ${formatPct(a)}</small></span>
+          </div>
+          <div class="wbar wbar--thin" title="ในกลุ่ม: เป้า ${formatPct(t)} · จริง ${formatPct(a)}">
+            <span class="wbar__fill" style="width:${clamp((a / scale) * 100, 0, 100)}%"></span>
+            <span class="wbar__target" style="left:${clamp((t / scale) * 100, 0, 100)}%"></span>
+          </div>
+        </li>`;
+    }).join("");
+  return `
+    <details class="legend-split" ${state.splitOpen && state.splitOpen.has(g.name) ? "open" : ""} data-group="${escapeHtml(g.name)}">
+      <summary>แบ่งในกลุ่ม · ${members.length} ตัว</summary>
+      <p class="split-head"><span>สัดส่วนในกลุ่ม</span><span>เป้า · จริง</span></p>
+      <ul>${rows}</ul>
+    </details>`;
+}
+document.addEventListener("toggle", (e) => {
+  const d = e.target;
+  if (!(d instanceof HTMLDetailsElement) || !d.classList.contains("legend-split")) return;
+  state.splitOpen = state.splitOpen || new Set();
+  d.open ? state.splitOpen.add(d.dataset.group) : state.splitOpen.delete(d.dataset.group);
+}, true);
 
 function drawAllocChart() {
   if (!state.data || els.allocCard.hidden || els.allocChart.offsetParent === null) return;
