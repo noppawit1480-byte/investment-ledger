@@ -869,6 +869,22 @@ button{font-family:inherit;}
 .ledger-row .asset-row__name{display:flex; align-items:center; gap:8px;}
 .ledger-row .asset-row__category{white-space:normal; flex-wrap:wrap; column-gap:4px;}
 .ledger-note{font-size:11.5px; color:var(--text-muted); margin-top:2px; white-space:normal;}
+.dr-badge{
+  font-size:10px; font-weight:800; letter-spacing:.04em;
+  padding:1px 6px; border-radius:999px;
+  background:rgba(240,185,76,0.16); color:var(--gold);
+}
+
+/* DR ในไทย (หน้ารายละเอียดหุ้น) */
+.dr-chips{display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;}
+.dr-chip{
+  font-size:12px; font-weight:700; letter-spacing:.02em;
+  padding:4px 10px; border-radius:999px;
+  background:var(--surface-3); color:var(--text-muted);
+  border:1px solid var(--border);
+}
+.dr-chip.is-main{background:var(--violet-soft); color:var(--violet-glow); border-color:rgba(127,180,232,0.35);}
+.dr-block .detail-note{margin-top:8px;}
 .side{
   font-size:10.5px; font-weight:700;
   padding:1px 7px;
@@ -1074,6 +1090,7 @@ body:not(.is-editing) .edit-only{display:none !important;}
   cursor:pointer; font-size:14px;
 }
 .dlg-body{padding:4px 20px 8px; display:flex; flex-direction:column; gap:14px;}
+.dr-fields{display:flex; flex-direction:column; gap:14px;}
 .dlg-text{margin:0; font-size:13.5px; color:var(--text-muted); line-height:1.6;}
 .dlg-steps{font-size:13px; color:var(--text-muted); background:var(--surface-2); border-radius:12px; padding:10px 14px;}
 .dlg-steps summary{cursor:pointer; font-weight:700; color:var(--violet-glow);}

@@ -181,6 +181,7 @@ function portfolioLayout_() {
       target: findCol_(headers, ["สัดส่วนเป้าหมาย"]),
       symbol: findCol_(headers, ["รหัสดึงราคา"]),
       logo: findCol_(headers, ["โลโก้"]),
+      dr: findCol_(headers, ["DR ในไทย", "DR"]),
     },
     labels: values.slice(0, headerRow - 1),
   };
@@ -205,7 +206,16 @@ function holdingFields_(L, ticker, d) {
     targetW: num_(d.targetW, "สัดส่วนเป้าหมาย", { min: 0, max: 1 }),
     symbol: text_(d.symbol, 30).toUpperCase() || ticker,
     logo: text_(d.logo, 300),
+    dr: d.dr === undefined ? undefined : drList_(d.dr),
   };
+}
+// รายชื่อ DR ในไทย คั่นด้วยจุลภาค เช่น "NVDA80, NVDA01"
+function drList_(v) {
+  const list = text_(v, 200).toUpperCase().split(/[\s,]+/).filter(String);
+  list.forEach(function (s) {
+    if (!/^[A-Z0-9]{2,15}$/.test(s)) throw new Error("ชื่อ DR ไม่ถูกต้อง: " + s);
+  });
+  return list.join(", ");
 }
 function writeHoldingFields_(L, row, f) {
   const sh = L.sh;
@@ -214,6 +224,7 @@ function writeHoldingFields_(L, row, f) {
   sh.getRange(row, L.col.target).setValue(f.targetW);
   if (L.col.symbol > 0) sh.getRange(row, L.col.symbol).setValue(f.symbol);
   if (L.col.logo > 0) sh.getRange(row, L.col.logo).setValue(f.logo);
+  if (L.col.dr > 0 && f.dr !== undefined) sh.getRange(row, L.col.dr).setValue(f.dr);
 }
 
 // หลังเพิ่ม/ลบแถว: ปรับช่วงเซลล์ในแถว "รวม" และตารางสรุปตามกลุ่มให้ครอบหุ้นทุกแถวพอดี
@@ -245,6 +256,7 @@ function addHolding_(d) {
   if (L.rows.some(function (x) { return x.ticker === ticker; })) throw new Error(ticker + " มีอยู่ในพอร์ตแล้ว");
   if (!L.rows.length) throw new Error("ต้องมีหุ้นอย่างน้อย 1 ตัวในตารางเพื่อใช้เป็นแม่แบบสูตร");
   const f = holdingFields_(L, ticker, d);
+  if (f.dr === undefined) f.dr = ""; // ไม่ให้ติด DR ของแถวแม่แบบมาด้วย
   if (d.addValuation) valuationFields_(d); // ตรวจค่าประเมินมูลค่าก่อนเพิ่มแถว
 
   // แทรกแถวใหม่ "ข้างใน" ตาราง (ก่อนแถวหุ้นตัวสุดท้าย) ให้ช่วง SUM/SUMIF/กราฟ ขยายครอบแถวใหม่เอง

@@ -387,6 +387,7 @@ const HOLDING_COLS = {
   actualW: { names: ["สัดส่วนจริง"], idx: 14 },
   symbol: { names: ["รหัสดึงราคา"], idx: 15 },
   logo: { names: ["โลโก้"], idx: 16 },
+  dr: { names: ["DR ในไทย", "DR"], idx: 17 },
 };
 
 function parseSummary(table) {
@@ -411,6 +412,10 @@ function parseSummary(table) {
     valueTHB: get("มูลค่าพอร์ต"),
     progress: get("ความคืบหน้า"),
   };
+}
+
+function drSymbols(text) {
+  return String(text || "").toUpperCase().split(/[\s,]+/).filter((s) => /^[A-Z0-9]{2,15}$/.test(s));
 }
 
 function parseHoldings(table) {
@@ -439,6 +444,7 @@ function parseHoldings(table) {
       actualW: n("actualW"),
       symbol: cellText(pick(row, col.symbol)) || ticker,
       logo: cellText(pick(row, col.logo)),
+      dr: drSymbols(cellText(pick(row, col.dr))),
     };
     if (!isNum(h.plUSD)) h.plUSD = h.valueUSD - h.costUSD;
     if (!isNum(h.plPct)) h.plPct = h.costUSD > 0 ? h.plUSD / h.costUSD : null;
@@ -565,7 +571,7 @@ async function fetchAll() {
   // อ่านเป็นช่วง ๆ แยกกัน เพราะ gviz เดาชนิดข้อมูลทีละคอลัมน์ ถ้าอ่านทั้งแท็บที่ปนตัวหนังสือกับตัวเลข ค่าบางช่องจะหาย
   const results = await Promise.allSettled([
     gviz(T.TAB_PORTFOLIO, { range: "A2:H4", headers: 0 }),
-    gviz(T.TAB_PORTFOLIO, { range: "A6:Q200", headers: 1 }),
+    gviz(T.TAB_PORTFOLIO, { range: "A6:R200", headers: 1 }),
     gviz(T.TAB_LEDGER, { query: "select A,B,C,D,E,F,G,H,I,J", headers: 1 }),
     gviz(T.TAB_VALUATION, { range: "A2:B5", headers: 0 }),
     gviz(T.TAB_VALUATION, { range: "A8:O60", headers: 1 }),
@@ -1068,8 +1074,21 @@ function holdingDetail(h) {
       <div class="progress progress--sm"><span style="width:${prog}%"></span></div>
       <div class="detail-block__foot"><span>${privMoney(h.investedTHB, "THB", 0)} / ${privMoney(h.targetTHB, "THB", 0)}</span><span>เหลือ ${privMoney(h.remainingTHB, "THB", 0)}</span></div>
     </div>` : ""}
+    ${drBlock(h)}
     ${val ? valuationMini(val) : ""}
     ${trades.length ? `<p class="detail-note">มีบันทึกซื้อขาย ${trades.length} รายการ · <a href="#ledger" data-ledger="${t}">ดูรายการ</a></p>` : ""}`;
+}
+
+function drBlock(h) {
+  const list = h.dr || [];
+  return `
+    <div class="detail-block dr-block">
+      <div class="detail-block__head"><span>ซื้อในไทยผ่าน DR</span>${list.length ? `<span>${list.length} ตัวเลือก</span>` : ""}</div>
+      ${list.length
+        ? `<div class="dr-chips">${list.map((s, i) => `<span class="dr-chip${i === 0 ? " is-main" : ""}">${escapeHtml(s)}</span>`).join("")}</div>
+           <p class="detail-note">ซื้อเป็นเงินบาทในบัญชีหุ้นไทย ตัวเลขท้ายชื่อบอกผู้ออก DR ตรวจชื่อและสภาพคล่องในแอปก่อนซื้อ</p>`
+        : `<p class="detail-note">ยังไม่มี DR ในไทยสำหรับตัวนี้ ต้องซื้อผ่านบัญชีหุ้นสหรัฐ</p>`}
+    </div>`;
 }
 
 function signalInfo(text) {
@@ -1236,6 +1255,7 @@ function renderLedger() {
         <span class="asset-row__id">
           <span class="asset-row__name">${escapeHtml(t.ticker)} <span class="side ${t.isSell ? "side--sell" : "side--buy"}">${escapeHtml(t.side)}</span></span>
           <span class="asset-row__category">${privShares(t.qty)} หุ้น @ ${formatMoney(t.price, "USD")}${t.dateText ? ` · ${escapeHtml(t.dateText)}` : ""}</span>
+          ${/^DR\b/i.test(t.note) ? `<span class="dr-badge">DR</span>` : ""}
           ${t.note ? `<span class="ledger-note">${escapeHtml(t.note)}</span>` : ""}
         </span>
         <span class="asset-row__figures">
@@ -1469,6 +1489,7 @@ function openHoldingForm(h) {
       ${field("สัดส่วนเป้าหมาย (%)", `<input name="targetPct" type="number" required min="0" max="100" step="0.1" inputmode="decimal" value="${pctVal(h ? h.targetW : null)}">`, `<span id="targetSum"></span>`)}
       ${field("รหัสดึงราคา (Google Finance)", `<input name="symbol" maxlength="30" value="${escapeHtml(h ? h.symbol : "")}" placeholder="เว้นว่าง = ใช้ Ticker" autocomplete="off">`, "ถ้าราคาไม่ขึ้น ใส่ชื่อตลาดนำหน้า เช่น NASDAQ:QQQM, BATS:SPYI")}
       ${field("โลโก้ (ไม่บังคับ)", `<input name="logo" maxlength="300" value="${escapeHtml(h ? h.logo : "")}" placeholder="เช่น microsoft.com หรือลิงก์รูป" autocomplete="off">`, "เว้นว่างได้ เว็บจะหาโลโก้จาก Ticker เอง")}
+      ${field("DR ในไทย (ไม่บังคับ)", `<input name="dr" maxlength="200" value="${escapeHtml(h && h.dr ? h.dr.join(", ") : "")}" placeholder="เช่น NVDA80, NVDA01" autocapitalize="characters" autocomplete="off">`, "คั่นหลายตัวด้วยจุลภาค ตัวแรกจะแสดงเป็นตัวหลัก")}
       ${isNew ? `<label class="check"><input type="checkbox" name="addValuation" value="1"> เพิ่มในหน้าประเมินมูลค่าด้วย (เหมาะกับหุ้นรายตัว)</label>` : ""}
       ${!isNew && h.ticker ? `<p class="field__hint">ถ้าเปลี่ยน Ticker เว็บจะเปลี่ยนชื่อในแท็บบันทึกและประเมินมูลค่าให้ด้วย</p>` : ""}`,
     onOpen: (root) => {
@@ -1492,6 +1513,7 @@ function openHoldingForm(h) {
         targetW: Number(fd.targetPct) / 100,
         symbol: fd.symbol.trim(),
         logo: fd.logo.trim(),
+        dr: drSymbols(fd.dr).join(", "),
       };
       if (isNew) {
         data.addValuation = fd.addValuation === "1";
@@ -1534,12 +1556,17 @@ function openTradeForm(t, presetTicker) {
   const ticker = t ? t.ticker : presetTicker || state.data.holdings[0].ticker;
   const h = state.data.holdings.find((x) => x.ticker === ticker);
   const side = t ? t.side : "ซื้อ";
+  const viaDR = !!(t && /^DR\b/i.test(t.note || ""));
   openDialog({
     title: isNew ? "บันทึกการซื้อ/ขาย" : `แก้ไขรายการ ${t.ticker}`,
     body: `
       <div class="seg seg--wide" role="radiogroup" aria-label="ประเภท">
         <label><input type="radio" name="side" value="ซื้อ" ${side !== "ขาย" ? "checked" : ""}><span>ซื้อ</span></label>
         <label><input type="radio" name="side" value="ขาย" ${side === "ขาย" ? "checked" : ""}><span>ขาย</span></label>
+      </div>
+      <div class="seg seg--wide" role="radiogroup" aria-label="ช่องทาง">
+        <label><input type="radio" name="via" value="us" ${viaDR ? "" : "checked"}><span>บัญชีหุ้นสหรัฐ</span></label>
+        <label><input type="radio" name="via" value="dr" ${viaDR ? "checked" : ""}><span>DR ในไทย</span></label>
       </div>
       <div class="field-row">
         ${field("Ticker", `<select name="ticker" required>${holdingOptions(ticker)}</select>`)}
@@ -1552,6 +1579,13 @@ function openTradeForm(t, presetTicker) {
       <div class="field-row">
         ${field("จำนวนหุ้น", `<input name="qty" type="number" required min="0" step="any" inputmode="decimal" value="${t && isNum(t.qty) ? t.qty : ""}">`, "ใส่จำนวนเงินแทนได้ ระบบคำนวณหุ้นให้")}
         ${field("ค่าธรรมเนียม (USD)", `<input name="fee" type="number" min="0" step="any" inputmode="decimal" value="${t && t.fee ? t.fee : 0}">`)}
+      </div>
+      <div class="dr-fields" ${viaDR ? "" : "hidden"}>
+        <div class="field-row">
+          ${field("DR ที่ซื้อ", `<select name="drSym"></select>`)}
+          ${field("เงินที่จ่าย (บาท)", `<input name="amountTHB" type="number" min="0" step="any" inputmode="decimal" placeholder="รวมค่าธรรมเนียม">`)}
+        </div>
+        ${field("อัตราแลกเปลี่ยน (บาท/USD)", `<input name="drRate" type="number" min="1" step="0.01" inputmode="decimal" value="${fxRate() || ""}">`, "เว็บแปลงเป็นจำนวนหุ้นอ้างอิงจากราคาหุ้นต้นทางด้านบน ไม่ต้องใช้อัตราแปลงสภาพของ DR")}
       </div>
       ${field("หมายเหตุ", `<input name="note" maxlength="300" value="${escapeHtml(t ? t.note : "")}" placeholder="เช่น DCA ธ.ค.">`)}
       <p class="calc-line" id="tradeCalc"></p>`,
@@ -1572,10 +1606,42 @@ function openTradeForm(t, presetTicker) {
       q("qty").addEventListener("input", () => { q("amount").value = ""; show(); });
       q("fee").addEventListener("input", show);
       root.querySelectorAll("[name=side]").forEach((r) => r.addEventListener("change", show));
+      // ซื้อผ่าน DR: แปลงเงินบาทเป็น USD แล้วคิดเป็นจำนวนหุ้นอ้างอิง
+      const drBox = root.querySelector(".dr-fields");
+      const via = () => root.querySelector("[name=via]:checked").value;
+      const fillDR = () => {
+        const hh = state.data.holdings.find((x) => x.ticker === q("ticker").value);
+        const list = (hh && hh.dr) || [];
+        const noteSym = ((t && t.note) || "").match(/^DR\s+([A-Z0-9]+)/i);
+        const keep = noteSym ? noteSym[1].toUpperCase() : q("drSym").value;
+        q("drSym").innerHTML = list.length
+          ? list.map((s) => `<option value="${escapeHtml(s)}" ${s === keep ? "selected" : ""}>${escapeHtml(s)}</option>`).join("")
+          : `<option value="">(ยังไม่มี DR ของตัวนี้)</option>`;
+      };
+      const fromTHB = () => {
+        const thb = Number(q("amountTHB").value), rate = Number(q("drRate").value);
+        if (thb > 0 && rate > 0) {
+          q("amount").value = String(Math.round((thb / rate) * 100) / 100);
+          q("fee").value = 0;
+          fromAmount();
+        }
+      };
+      const setVia = () => {
+        const dr = via() === "dr";
+        drBox.hidden = !dr;
+        q("fee").closest(".field").hidden = dr;
+        if (dr) fillDR();
+      };
+      root.querySelectorAll("[name=via]").forEach((r) => r.addEventListener("change", setVia));
+      q("amountTHB").addEventListener("input", fromTHB);
+      q("drRate").addEventListener("input", fromTHB);
       q("ticker").addEventListener("change", () => {
         const hh = state.data.holdings.find((x) => x.ticker === q("ticker").value);
         if (isNew && hh && !hh.priceMissing) { q("price").value = hh.price; fromAmount(); }
+        if (via() === "dr") { fillDR(); fromTHB(); }
       });
+      q("price").addEventListener("input", () => { if (via() === "dr" && Number(q("amountTHB").value) > 0) fromTHB(); });
+      setVia();
       show();
     },
     onSubmit: async (fd) => {
@@ -1588,6 +1654,15 @@ function openTradeForm(t, presetTicker) {
         fee: Number(fd.fee) || 0,
         note: fd.note.trim(),
       };
+      if (fd.via === "dr") {
+        // หมายเหตุขึ้นต้นด้วย "DR ชื่อDR" เพื่อแยกว่าซื้อผ่านช่องทางไหน
+        const sym = (fd.drSym || "").trim();
+        const rest = data.note.replace(/^DR(\s+[A-Z0-9]+)?\s*[·:-]?\s*/i, "");
+        data.note = (`DR ${sym}`.trim() + (rest ? ` · ${rest}` : "")).slice(0, 300);
+        data.fee = 0;
+      } else {
+        data.note = data.note.replace(/^DR(\s+[A-Z0-9]+)?\s*[·:-]?\s*/i, "");
+      }
       if (!(data.qty > 0)) throw new Error("จำนวนหุ้นต้องมากกว่า 0");
       if (isNew) {
         await api("trade.add", data);
