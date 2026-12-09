@@ -568,6 +568,27 @@ button{font-family:inherit;}
 .rank-sub{font-size:11.5px; color:var(--text-faint);}
 .rank-fig{display:flex; flex-direction:column; align-items:flex-end; gap:2px; text-align:right;}
 .rank-hint{font-size:11px; color:var(--text-faint);}
+.rank-amt{font-size:13.5px; font-weight:700; white-space:nowrap;}
+
+/* ปันผลคาดการณ์ */
+.div-hero{display:flex; align-items:flex-end; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:12px;}
+.div-hero__value{font-size:clamp(24px, 6vw, 30px); font-weight:800; letter-spacing:-0.02em; font-variant-numeric:tabular-nums;}
+.div-hero__sub{font-size:12px; color:var(--text-muted); margin-top:2px;}
+.div-target{
+  display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 8px;
+  padding:10px 12px; margin-bottom:10px; border-radius:12px;
+  background:var(--surface-2); border:1px solid var(--border);
+  font-size:12.5px; color:var(--text-muted);
+}
+.div-target b{color:var(--text); font-size:14px; margin-left:auto;}
+.div-target small{width:100%; text-align:right; color:var(--text-faint); font-size:11px;}
+#divCard .detail-note{margin-top:10px;}
+
+/* ROIC ในการ์ดประเมินมูลค่า */
+.roic-line{display:flex; align-items:center; flex-wrap:wrap; gap:6px 8px; margin-top:12px; padding-top:10px; border-top:1px dashed var(--border-strong); font-size:13px;}
+.roic-line__k{font-size:11.5px; color:var(--text-faint); font-weight:600; letter-spacing:.04em;}
+.roic-line b{font-variant-numeric:tabular-nums;}
+.roic-line__hint{font-size:11.5px; color:var(--text-muted);}
 .pct{font-size:13px; font-weight:700;}
 
 .movers{display:grid; grid-template-columns:1fr; gap:10px;}

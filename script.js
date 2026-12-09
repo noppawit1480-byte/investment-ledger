@@ -73,6 +73,7 @@ const els = {
   heroCard: $("heroCard"),
   goalCard: $("goalCard"),
   nextCard: $("nextCard"),
+  divCard: $("divCard"),
   allocCard: $("allocCard"),
   allocChart: $("allocChart"),
   donutCenter: $("donutCenter"),
@@ -388,7 +389,15 @@ const HOLDING_COLS = {
   symbol: { names: ["รหัสดึงราคา"], idx: 15 },
   logo: { names: ["โลโก้"], idx: 16 },
   dr: { names: ["DR ในไทย", "DR"], idx: 17 },
+  divFreq: { names: ["ความถี่ปันผล"], idx: 20 },
+  dps: { names: ["ปันผลต่อหุ้นต่อปี (USD)", "ปันผลต่อหุ้นต่อปี"], idx: 21 },
+  divYield: { names: ["อัตราปันผล"], idx: 22 },
+  divUSD: { names: ["ปันผลต่อปี (USD)"], idx: 23 },
+  divNetUSD: { names: ["ปันผลต่อปีหลังภาษี (USD)"], idx: 24 },
+  divTargetNetUSD: { names: ["ปันผลหลังภาษีเมื่อถึงเป้า (USD/ปี)", "ปันผลหลังภาษีเมื่อถึงเป้า"], idx: 25 },
 };
+const DIV_FREQS = ["รายเดือน", "รายไตรมาส", "รายครึ่งปี", "รายปี", "ไม่จ่าย"];
+const DIV_PER_YEAR = { "รายเดือน": 12, "รายไตรมาส": 4, "รายครึ่งปี": 2, "รายปี": 1, "ไม่จ่าย": 0 };
 
 function parseSummary(table) {
   // แถว 2–4 ของแท็บพอร์ต เป็นคู่ "ป้ายชื่อ | ค่า" ในคอลัมน์ A|B, D|E, G|H
@@ -445,7 +454,14 @@ function parseHoldings(table) {
       symbol: cellText(pick(row, col.symbol)) || ticker,
       logo: cellText(pick(row, col.logo)),
       dr: drSymbols(cellText(pick(row, col.dr))),
+      divFreq: cellText(pick(row, col.divFreq)),
+      dps: n("dps"),
+      divYield: n("divYield"),
+      divUSD: n("divUSD"),
+      divNetUSD: n("divNetUSD"),
+      divTargetNetUSD: n("divTargetNetUSD"),
     };
+    h.divPerYear = DIV_PER_YEAR[h.divFreq] ?? (h.dps > 0 ? 4 : 0);
     if (!isNum(h.plUSD)) h.plUSD = h.valueUSD - h.costUSD;
     if (!isNum(h.plPct)) h.plPct = h.costUSD > 0 ? h.plUSD / h.costUSD : null;
     h.avgCost = isNum(h.shares) && h.shares > 0 ? h.costUSD / h.shares : null;
@@ -517,6 +533,8 @@ const VALUATION_COLS = {
   buyPrice: { names: ["ราคาที่ควรซื้อ"], idx: 12 },
   mos: { names: ["Margin of Safety"], idx: 13 },
   signal: { names: ["สัญญาณ"], idx: 14 },
+  roic: { names: ["ROIC (12 เดือน)", "ROIC"], idx: 15 },
+  roicSignal: { names: ["ROIC เทียบต้นทุนเงิน"], idx: 16 },
 };
 
 function parseValuation(table) {
@@ -543,6 +561,8 @@ function parseValuation(table) {
       buyPrice: n("buyPrice"),
       mos: n("mos"),
       signal: cellText(pick(row, col.signal)),
+      roic: n("roic"),
+      roicSignal: cellText(pick(row, col.roicSignal)),
     });
   }
   return out;
@@ -571,10 +591,10 @@ async function fetchAll() {
   // อ่านเป็นช่วง ๆ แยกกัน เพราะ gviz เดาชนิดข้อมูลทีละคอลัมน์ ถ้าอ่านทั้งแท็บที่ปนตัวหนังสือกับตัวเลข ค่าบางช่องจะหาย
   const results = await Promise.allSettled([
     gviz(T.TAB_PORTFOLIO, { range: "A2:H4", headers: 0 }),
-    gviz(T.TAB_PORTFOLIO, { range: "A6:R200", headers: 1 }),
+    gviz(T.TAB_PORTFOLIO, { range: "A6:Z200", headers: 1 }),
     gviz(T.TAB_LEDGER, { query: "select A,B,C,D,E,F,G,H,I,J", headers: 1 }),
     gviz(T.TAB_VALUATION, { range: "A2:B5", headers: 0 }),
-    gviz(T.TAB_VALUATION, { range: "A8:O60", headers: 1 }),
+    gviz(T.TAB_VALUATION, { range: "A8:Q60", headers: 1 }),
   ]);
   const [summaryR, holdingsR, ledgerR, assumpR, valR] = results;
   // แท็บพอร์ตจำเป็น ส่วนแท็บอื่นถ้าอ่านไม่ได้ ให้ซ่อนเฉพาะส่วนนั้น
@@ -632,8 +652,22 @@ function buildModel(summary, holdings, ledger, valuation, warnings) {
     };
   });
 
+  // ปันผลคาดการณ์ต่อปี (คำนวณในชีต: จำนวนหุ้น × ปันผลต่อหุ้นต่อปี แล้วหักภาษี)
+  const sumOf = (k) => holdings.reduce((s, h) => s + (isNum(h[k]) ? h[k] : 0), 0);
+  const divGross = sumOf("divUSD");
+  const divNet = sumOf("divNetUSD");
+  const dividends = {
+    grossUSD: divGross,
+    netUSD: divNet,
+    targetNetUSD: sumOf("divTargetNetUSD"),
+    taxRate: divGross > 0 ? 1 - divNet / divGross : null,
+    yieldOnValue: totalUSD > 0 ? divGross / totalUSD : 0,
+    hasData: holdings.some((h) => isNum(h.dps)),
+  };
+
   const pl = totalUSD - costUSD;
   return {
+    dividends,
     rate,
     summary,
     holdings,
@@ -982,6 +1016,65 @@ function renderNextBuy() {
     </ul>`;
 }
 
+function divLabel(h) {
+  const n = h.divPerYear;
+  return n ? `${escapeHtml(h.divFreq || "")} · ${n} ครั้ง/ปี` : "ไม่จ่ายปันผล";
+}
+
+function renderDividends() {
+  const d = state.data.dividends;
+  if (!d || !d.hasData) { els.divCard.hidden = true; return; }
+  els.divCard.hidden = false;
+  const payers = state.data.holdings
+    .filter((h) => (h.divNetUSD || 0) > 0)
+    .sort((a, b) => b.divNetUSD - a.divNetUSD);
+  const notYet = state.data.holdings.filter((h) => (h.dps || 0) > 0 && !((h.shares || 0) > 0)).map((h) => h.ticker);
+  const tax = isNum(d.taxRate) && d.taxRate > 0.001 ? `หลังหักภาษี ${formatPct(d.taxRate, 0)}` : "ต่อปี";
+  const target = state.data.summary.targetTHB;
+  els.divCard.innerHTML = `
+    <header class="card-head">
+      <h2>ปันผลคาดการณ์ต่อปี</h2>
+      <span class="card-sub">${tax}</span>
+    </header>
+    <div class="div-hero">
+      <div>
+        <div class="div-hero__value">${money(d.netUSD).main}</div>
+        <div class="div-hero__sub">เฉลี่ยเดือนละ ${money(d.netUSD / 12).main} · ก่อนภาษี ${money(d.grossUSD).main}</div>
+      </div>
+      <span class="chip">อัตราปันผลพอร์ต ${formatPct(d.yieldOnValue)}</span>
+    </div>
+    ${d.targetNetUSD > 0 ? `
+    <div class="div-target">
+      <span>เมื่อลงทุนครบเป้า${isNum(target) ? ` ${privMoney(target, "THB", 0)}` : ""}</span>
+      <b>${money(d.targetNetUSD).main}/ปี</b>
+      <small>≈ ${money(d.targetNetUSD / 12).main}/เดือน</small>
+    </div>` : ""}
+    ${payers.length ? `
+    <ul class="rank-list">
+      ${payers.slice(0, 5).map(payerRow).join("")}
+    </ul>
+    ${payers.length > 5 ? `<details class="val-more"><summary>ดูอีก ${payers.length - 5} ตัว</summary><ul class="rank-list">${payers.slice(5).map(payerRow).join("")}</ul></details>` : ""}` : `<p class="detail-note">ยังไม่มีตัวที่ถืออยู่และจ่ายปันผล</p>`}
+    ${notYet.length ? `<p class="detail-note">จ่ายปันผลแต่ยังไม่ได้ซื้อ: ${notYet.map(escapeHtml).join(", ")}</p>` : ""}
+    <p class="detail-note">คำนวณจากปันผล 12 เดือนล่าสุดหรืออัตราปัจจุบัน ปันผลจริงขึ้นลงได้ โดยเฉพาะกองทุน covered call ที่จ่ายรายเดือน</p>`;
+}
+
+function payerRow(h) {
+  return `
+        <li>
+          <a class="rank-row" href="#holdings" data-open="${escapeHtml(h.ticker)}">
+            ${avatar(h.ticker, h.group, true)}
+            <span class="rank-id">
+              <span class="rank-name">${escapeHtml(h.ticker)}</span>
+              <span class="rank-sub">${divLabel(h)} · ${formatPct(h.divYield)}</span>
+            </span>
+            <span class="rank-fig">
+              <span class="rank-amt">${money(h.divNetUSD).main}/ปี</span>
+              ${h.divPerYear ? `<span class="rank-hint">ครั้งละ ≈ ${money(h.divNetUSD / h.divPerYear).main}</span>` : ""}
+            </span>
+          </a>
+        </li>`;
+}
+
 function renderMovers() {
   const ranked = state.data.holdings.filter((h) => h.costUSD > 0 && isNum(h.plPct) && !h.priceMissing);
   if (ranked.length < 2) {
@@ -1113,9 +1206,47 @@ function holdingDetail(h) {
       <div class="progress progress--sm"><span style="width:${prog}%"></span></div>
       <div class="detail-block__foot"><span>${privMoney(h.investedTHB, "THB", 0)} / ${privMoney(h.targetTHB, "THB", 0)}</span><span>เหลือ ${privMoney(h.remainingTHB, "THB", 0)}</span></div>
     </div>` : ""}
+    ${divBlock(h)}
     ${drBlock(h)}
     ${val ? valuationMini(val) : ""}
     ${trades.length ? `<p class="detail-note">มีบันทึกซื้อขาย ${trades.length} รายการ · <a href="#ledger" data-ledger="${t}">ดูรายการ</a></p>` : ""}`;
+}
+
+function divBlock(h) {
+  if (!isNum(h.dps) && !h.divFreq) return "";
+  if (!(h.dps > 0)) {
+    return `<div class="detail-block"><div class="detail-block__head"><span>ปันผล</span><span>ไม่จ่ายปันผล</span></div></div>`;
+  }
+  const per = h.divPerYear || 0;
+  const held = (h.shares || 0) > 0;
+  return `
+    <div class="detail-block">
+      <div class="detail-block__head"><span>ปันผล</span><span>${divLabel(h)}</span></div>
+      <div class="mini-stats">
+        <div><span>ต่อหุ้นต่อปี</span><b>${formatMoney(h.dps, "USD")}</b></div>
+        <div><span>อัตราปันผล</span><b>${formatPct(h.divYield)}</b></div>
+        ${held ? `<div><span>ได้ต่อปี (หลังภาษี)</span><b>${money(h.divNetUSD).main}</b></div>` : ""}
+        ${held && per ? `<div><span>ได้ต่อครั้ง</span><b>≈ ${money(h.divNetUSD / per).main}</b></div>` : ""}
+        ${isNum(h.divTargetNetUSD) && h.divTargetNetUSD > 0 ? `<div><span>เมื่อถึงเป้า/ปี</span><b>${money(h.divTargetNetUSD).main}</b></div>` : ""}
+      </div>
+    </div>`;
+}
+
+function roicInfo(v) {
+  const s = String(v.roicSignal || "");
+  const kind = s.startsWith("ดีเยี่ยม") ? "chip--ok" : s.startsWith("ดี") ? "chip--ok" : s.startsWith("ต่ำ") ? "chip--over" : "";
+  return { title: s.split(":")[0].trim() || "ไม่มีข้อมูล", detail: s.split(":").slice(1).join(":").trim(), kind };
+}
+
+function roicLine(v) {
+  const r = roicInfo(v);
+  return `
+    <div class="roic-line">
+      <span class="roic-line__k">ROIC</span>
+      <b>${isNum(v.roic) ? formatPct(v.roic) : "–"}</b>
+      <span class="chip ${r.kind}">${escapeHtml(r.title)}</span>
+      ${r.detail ? `<span class="roic-line__hint">${escapeHtml(r.detail)}</span>` : ""}
+    </div>`;
 }
 
 function drBlock(h) {
@@ -1152,6 +1283,7 @@ function valuationMini(v) {
         <div><span>มูลค่าที่แท้จริง</span><b>${formatMoney(v.intrinsic, "USD")}</b></div>
         <div><span>ราคาที่ควรซื้อ</span><b>${formatMoney(v.buyPrice, "USD")}</b></div>
         <div><span>MoS ตอนนี้</span><b class="${tone(v.mos)}">${formatPct(v.mos)}</b></div>
+        ${isNum(v.roic) ? `<div><span>ROIC</span><b>${formatPct(v.roic)}</b></div>` : ""}
       </div>
       <a class="detail-link" href="#valuation">ดูรายละเอียดการประเมิน →</a>
     </div>`;
@@ -1209,6 +1341,7 @@ function valuationCard(v) {
           <div><dt>EPS ที่ใช้</dt><dd class="${tone(v.eps)}">${fmtNum(v.eps, 2)}</dd></div>
         </dl>
         <p class="val-note">${escapeHtml(sig.detail || "ประเมินด้วยวิธีกำไรไม่ได้")}</p>
+        ${roicLine(v)}
         ${actions}
       </article>`;
   }
@@ -1253,6 +1386,7 @@ function valuationCard(v) {
         </dl>
       </details>
       ${sig.detail ? `<p class="val-note">${escapeHtml(sig.detail)}</p>` : ""}
+      ${roicLine(v)}
       ${actions}
     </article>`;
 }
@@ -1337,6 +1471,7 @@ function renderAll() {
   renderGoal();
   renderAllocation();
   renderNextBuy();
+  renderDividends();
   renderMovers();
   renderHoldings();
   renderValuation();
@@ -1529,6 +1664,10 @@ function openHoldingForm(h) {
       ${field("รหัสดึงราคา (Google Finance)", `<input name="symbol" maxlength="30" value="${escapeHtml(h ? h.symbol : "")}" placeholder="เว้นว่าง = ใช้ Ticker" autocomplete="off">`, "ถ้าราคาไม่ขึ้น ใส่ชื่อตลาดนำหน้า เช่น NASDAQ:QQQM, BATS:SPYI")}
       ${field("โลโก้ (ไม่บังคับ)", `<input name="logo" maxlength="300" value="${escapeHtml(h ? h.logo : "")}" placeholder="เช่น microsoft.com หรือลิงก์รูป" autocomplete="off">`, "เว้นว่างได้ เว็บจะหาโลโก้จาก Ticker เอง")}
       ${field("DR ในไทย (ไม่บังคับ)", `<input name="dr" maxlength="200" value="${escapeHtml(h && h.dr ? h.dr.join(", ") : "")}" placeholder="เช่น NVDA80, NVDA01" autocapitalize="characters" autocomplete="off">`, "คั่นหลายตัวด้วยจุลภาค ตัวแรกจะแสดงเป็นตัวหลัก")}
+      <div class="field-row">
+        ${field("ความถี่ปันผล", `<select name="divFreq">${DIV_FREQS.map((f) => `<option ${(h && h.divFreq ? h.divFreq : "ไม่จ่าย") === f ? "selected" : ""}>${f}</option>`).join("")}</select>`)}
+        ${field("ปันผลต่อหุ้นต่อปี (USD)", `<input name="dps" type="number" min="0" step="any" inputmode="decimal" value="${h && isNum(h.dps) ? h.dps : 0}">`)}
+      </div>
       ${isNew ? `<label class="check"><input type="checkbox" name="addValuation" value="1"> เพิ่มในหน้าประเมินมูลค่าด้วย (เหมาะกับหุ้นรายตัว)</label>` : ""}
       ${!isNew && h.ticker ? `<p class="field__hint">ถ้าเปลี่ยน Ticker เว็บจะเปลี่ยนชื่อในแท็บบันทึกและประเมินมูลค่าให้ด้วย</p>` : ""}`,
     onOpen: (root) => {
@@ -1553,6 +1692,8 @@ function openHoldingForm(h) {
         symbol: fd.symbol.trim(),
         logo: fd.logo.trim(),
         dr: drSymbols(fd.dr).join(", "),
+        divFreq: fd.divFreq,
+        dps: fd.divFreq === "ไม่จ่าย" ? 0 : Number(fd.dps) || 0,
       };
       if (isNew) {
         data.addValuation = fd.addValuation === "1";
@@ -1734,13 +1875,16 @@ function openValuationForm(v) {
         ${field("การเติบโตกำไร 5 ปีแรก (%)", `<input name="growthPct" type="number" required min="-50" max="100" step="0.5" inputmode="decimal" value="${pctVal(v.growth)}">`)}
         ${field("P/E ที่เหมาะสม", `<input name="fairPE" type="number" required min="1" max="500" step="0.5" inputmode="decimal" value="${isNum(v.fairPE) ? v.fairPE : ""}">`)}
       </div>
-      ${field("EPS กรอกเอง (ไม่บังคับ)", `<input name="epsManual" type="number" step="any" inputmode="decimal" value="${isNum(v.epsManual) ? v.epsManual : ""}" placeholder="เว้นว่าง = ใช้ EPS จาก Google Finance">`, `EPS จาก Google Finance ตอนนี้: ${fmtNum(v.epsAuto, 2)} · หุ้นวัฏจักรควรใส่ EPS เฉลี่ยหลายปี`)}`,
+      ${field("EPS กรอกเอง (ไม่บังคับ)", `<input name="epsManual" type="number" step="any" inputmode="decimal" value="${isNum(v.epsManual) ? v.epsManual : ""}" placeholder="เว้นว่าง = ใช้ EPS จาก Google Finance">`, `EPS จาก Google Finance ตอนนี้: ${fmtNum(v.epsAuto, 2)} · หุ้นวัฏจักรควรใส่ EPS เฉลี่ยหลายปี`)}
+      ${field("ROIC 12 เดือนล่าสุด (%)", `<input name="roicPct" type="number" min="-1000" max="1000" step="0.01" inputmode="decimal" value="${pctVal(v.roic)}" placeholder="เว้นว่าง = ไม่มีข้อมูล">`, "Google Finance ไม่มี ROIC ดูได้จาก stockanalysis.com → Statistics แล้วอัปเดตหลังงบออก")}`,
     onSubmit: async (fd) => {
+      const roic = numOrBlank(fd.roicPct);
       await api("valuation.update", {
         ticker: v.ticker,
         growth: Number(fd.growthPct) / 100,
         fairPE: Number(fd.fairPE),
         epsManual: numOrBlank(fd.epsManual),
+        roic: roic === "" ? "" : roic / 100,
       });
       return `บันทึกสมมติฐานของ ${v.ticker} แล้ว`;
     },
