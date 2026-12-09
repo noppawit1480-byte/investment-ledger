@@ -182,6 +182,8 @@ function portfolioLayout_() {
       symbol: findCol_(headers, ["รหัสดึงราคา"]),
       logo: findCol_(headers, ["โลโก้"]),
       dr: findCol_(headers, ["DR ในไทย", "DR"]),
+      divFreq: findCol_(headers, ["ความถี่ปันผล"]),
+      dps: findCol_(headers, ["ปันผลต่อหุ้นต่อปี (USD)", "ปันผลต่อหุ้นต่อปี"]),
     },
     labels: values.slice(0, headerRow - 1),
   };
@@ -207,7 +209,15 @@ function holdingFields_(L, ticker, d) {
     symbol: text_(d.symbol, 30).toUpperCase() || ticker,
     logo: text_(d.logo, 300),
     dr: d.dr === undefined ? undefined : drList_(d.dr),
+    divFreq: d.divFreq === undefined ? undefined : divFreq_(d.divFreq),
+    dps: d.dps === undefined ? undefined : (num_(d.dps, "ปันผลต่อหุ้นต่อปี", { min: 0, max: 10000, allowBlank: true }) || 0),
   };
+}
+const DIV_FREQS_ = ["รายเดือน", "รายไตรมาส", "รายครึ่งปี", "รายปี", "ไม่จ่าย"];
+function divFreq_(v) {
+  const f = text_(v, 20) || "ไม่จ่าย";
+  if (DIV_FREQS_.indexOf(f) < 0) throw new Error("ความถี่ปันผลต้องเป็น " + DIV_FREQS_.join(" / "));
+  return f;
 }
 // รายชื่อ DR ในไทย คั่นด้วยจุลภาค เช่น "NVDA80, NVDA01"
 function drList_(v) {
@@ -225,6 +235,8 @@ function writeHoldingFields_(L, row, f) {
   if (L.col.symbol > 0) sh.getRange(row, L.col.symbol).setValue(f.symbol);
   if (L.col.logo > 0) sh.getRange(row, L.col.logo).setValue(f.logo);
   if (L.col.dr > 0 && f.dr !== undefined) sh.getRange(row, L.col.dr).setValue(f.dr);
+  if (L.col.divFreq > 0 && f.divFreq !== undefined) sh.getRange(row, L.col.divFreq).setValue(f.divFreq);
+  if (L.col.dps > 0 && f.dps !== undefined) sh.getRange(row, L.col.dps).setValue(f.dps);
 }
 
 // หลังเพิ่ม/ลบแถว: ปรับช่วงเซลล์ในแถว "รวม" และตารางสรุปตามกลุ่มให้ครอบหุ้นทุกแถวพอดี
@@ -256,7 +268,10 @@ function addHolding_(d) {
   if (L.rows.some(function (x) { return x.ticker === ticker; })) throw new Error(ticker + " มีอยู่ในพอร์ตแล้ว");
   if (!L.rows.length) throw new Error("ต้องมีหุ้นอย่างน้อย 1 ตัวในตารางเพื่อใช้เป็นแม่แบบสูตร");
   const f = holdingFields_(L, ticker, d);
-  if (f.dr === undefined) f.dr = ""; // ไม่ให้ติด DR ของแถวแม่แบบมาด้วย
+  // ไม่ให้ติดค่าที่กรอกเองของแถวแม่แบบมาด้วย
+  if (f.dr === undefined) f.dr = "";
+  if (f.divFreq === undefined) f.divFreq = "ไม่จ่าย";
+  if (f.dps === undefined) f.dps = 0;
   if (d.addValuation) valuationFields_(d); // ตรวจค่าประเมินมูลค่าก่อนเพิ่มแถว
 
   // แทรกแถวใหม่ "ข้างใน" ตาราง (ก่อนแถวหุ้นตัวสุดท้าย) ให้ช่วง SUM/SUMIF/กราฟ ขยายครอบแถวใหม่เอง
@@ -459,6 +474,7 @@ function valuationLayout_() {
       epsManual: findCol_(headers, ["EPS กรอกเอง"]),
       growth: findCol_(headers, ["การเติบโตกำไร", "การเติบโต"]),
       fairPE: findCol_(headers, ["P/E ที่เหมาะสม"]),
+      roic: findCol_(headers, ["ROIC (12 เดือน)", "ROIC"]),
     },
   };
 }
@@ -468,12 +484,14 @@ function valuationFields_(d) {
   if (d.growth !== undefined && d.growth !== "") f.growth = num_(d.growth, "อัตราเติบโต", { min: -0.5, max: 1 });
   if (d.fairPE !== undefined && d.fairPE !== "") f.fairPE = num_(d.fairPE, "P/E ที่เหมาะสม", { gt: 0, max: 500 });
   if (d.epsManual !== undefined) f.epsManual = num_(d.epsManual, "EPS กรอกเอง", { allowBlank: true });
+  if (d.roic !== undefined) f.roic = num_(d.roic, "ROIC", { min: -10, max: 10, allowBlank: true });
   return f;
 }
 function writeValuationFields_(V, row, f) {
   if (f.growth !== undefined) V.sh.getRange(row, need_(V.col.growth, "การเติบโตกำไร")).setValue(f.growth);
   if (f.fairPE !== undefined) V.sh.getRange(row, need_(V.col.fairPE, "P/E ที่เหมาะสม")).setValue(f.fairPE);
   if (f.epsManual !== undefined && V.col.epsManual > 0) V.sh.getRange(row, V.col.epsManual).setValue(f.epsManual);
+  if (f.roic !== undefined && V.col.roic > 0) V.sh.getRange(row, V.col.roic).setValue(f.roic);
 }
 
 function addValuation_(d) {
@@ -491,6 +509,7 @@ function addValuation_(d) {
   V.sh.getRange(tpl + 1, 1, 1, V.width).copyTo(V.sh.getRange(tpl, 1, 1, V.width));
   V.sh.getRange(tpl, 1).setValue(ticker);
   if (V.col.epsManual > 0) V.sh.getRange(tpl, V.col.epsManual).setValue("");
+  if (V.col.roic > 0) V.sh.getRange(tpl, V.col.roic).setValue(""); // ROIC ต้องกรอกเองทีละตัว
   writeValuationFields_(V, tpl, f);
   return { ticker: ticker };
 }
