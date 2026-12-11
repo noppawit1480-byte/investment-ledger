@@ -403,7 +403,7 @@ function parseSummary(table) {
   // แถว 2–4 ของแท็บพอร์ต เป็นคู่ "ป้ายชื่อ | ค่า" ในคอลัมน์ A|B, D|E, G|H
   const pairs = {};
   rowsOf(table).forEach((row) => {
-    [[0, 1], [3, 4], [6, 7]].forEach(([a, b]) => {
+    [[0, 1], [3, 4], [6, 7], [9, 10]].forEach(([a, b]) => {
       const label = norm(cellText(row[a]));
       if (label) pairs[label] = cellNum(row[b]);
     });
@@ -420,6 +420,9 @@ function parseSummary(table) {
     remainingTHB: get("เหลือถึงเป้า"),
     valueTHB: get("มูลค่าพอร์ต"),
     progress: get("ความคืบหน้า"),
+    spread: get("ส่วนต่างเรท"),
+    fallbackRate: get("เรทสำรอง"),
+    rateLive: Object.keys(pairs).some((k) => k.startsWith(norm("อัตราแลกเปลี่ยนเรียลไทม์"))),
   };
 }
 
@@ -590,7 +593,7 @@ async function fetchAll() {
   const T = CONFIG;
   // อ่านเป็นช่วง ๆ แยกกัน เพราะ gviz เดาชนิดข้อมูลทีละคอลัมน์ ถ้าอ่านทั้งแท็บที่ปนตัวหนังสือกับตัวเลข ค่าบางช่องจะหาย
   const results = await Promise.allSettled([
-    gviz(T.TAB_PORTFOLIO, { range: "A2:H4", headers: 0 }),
+    gviz(T.TAB_PORTFOLIO, { range: "A2:K5", headers: 0 }),
     gviz(T.TAB_PORTFOLIO, { range: "A6:Z200", headers: 1 }),
     gviz(T.TAB_LEDGER, { query: "select A,B,C,D,E,F,G,H,I,J", headers: 1 }),
     gviz(T.TAB_VALUATION, { range: "A2:B5", headers: 0 }),
@@ -801,7 +804,7 @@ function renderHero() {
     ? `≈ ${formatMoney(totals.valueUSD, "USD")}`
     : r ? `≈ ${formatMoney(totals.valueUSD * r, "THB")}` : "";
   if (state.hide) altLine = "";
-  const fxLine = r ? `<span class="hero-fx">1 USD = ${fmtNum(r, 2)} THB</span>` : "";
+  const fxLine = r ? `<span class="hero-fx">1 USD = ${fmtNum(r, 2)} THB${state.data.summary.rateLive ? " · เรียลไทม์" : ""}</span>` : "";
   const missing = holdings.filter((h) => h.priceMissing && h.shares > 0);
   const number = state.hide
     ? `<span class="hero-number__int">${MASK}</span><span class="hero-number__cur">${cur}</span>`
@@ -1954,9 +1957,21 @@ function openSettingsForm() {
     title: "เป้าหมายและอัตราแลกเปลี่ยน",
     body: `
       ${field("ทุนเป้าหมาย (บาท)", `<input name="targetTHB" type="number" required min="1" step="any" inputmode="decimal" value="${isNum(s.targetTHB) ? s.targetTHB : ""}">`)}
-      ${field("อัตราแลกเปลี่ยน Dime (บาท/USD)", `<input name="rate" type="number" required min="1" max="1000" step="0.01" inputmode="decimal" value="${isNum(s.rate) ? s.rate : ""}">`, "ดูเรทล่าสุดได้ในแอป Dime")}`,
+      ${s.rateLive ? `
+      <p class="calc-line">เรทตอนนี้ 1 USD = <b>${fmtNum(s.rate, 2)}</b> บาท ดึงจาก Google Finance อัตโนมัติ (ล่าช้าได้ไม่เกินราว 20 นาที)</p>
+      <div class="field-row">
+        ${field("ส่วนต่างเรท Dime (บาท)", `<input name="spread" type="number" min="-10" max="10" step="0.01" inputmode="decimal" value="${isNum(s.spread) ? s.spread : 0}">`, "บวกเพิ่มจากเรทตลาด ให้ใกล้เรทซื้อในแอป Dime เช่น 0.10")}
+        ${field("เรทสำรอง (บาท/USD)", `<input name="fallbackRate" type="number" min="1" max="1000" step="0.01" inputmode="decimal" value="${isNum(s.fallbackRate) ? s.fallbackRate : ""}">`, "ใช้เมื่อดึงเรทเรียลไทม์ไม่ได้")}
+      </div>` : field("อัตราแลกเปลี่ยน Dime (บาท/USD)", `<input name="rate" type="number" required min="1" max="1000" step="0.01" inputmode="decimal" value="${isNum(s.rate) ? s.rate : ""}">`, "ดูเรทล่าสุดได้ในแอป Dime")}`,
     onSubmit: async (fd) => {
-      await api("settings.update", { targetTHB: Number(fd.targetTHB), rate: Number(fd.rate) });
+      const data = { targetTHB: Number(fd.targetTHB) };
+      if (s.rateLive) {
+        data.spread = Number(fd.spread) || 0;
+        if (String(fd.fallbackRate || "").trim()) data.fallbackRate = Number(fd.fallbackRate);
+      } else {
+        data.rate = Number(fd.rate);
+      }
+      await api("settings.update", data);
       return "บันทึกเป้าหมาย/เรทแล้ว";
     },
   });
