@@ -348,16 +348,25 @@ function updateSettings_(d) {
   const L = portfolioLayout_();
   const target = d.targetTHB !== undefined ? num_(d.targetTHB, "ทุนเป้าหมาย", { gt: 0 }) : undefined;
   const rate = d.rate !== undefined ? num_(d.rate, "อัตราแลกเปลี่ยน", { gt: 0, max: 1000 }) : undefined;
+  const spread = d.spread !== undefined ? num_(d.spread, "ส่วนต่างเรท", { min: -10, max: 10 }) : undefined;
+  const fallback = d.fallbackRate !== undefined ? num_(d.fallbackRate, "เรทสำรอง", { gt: 0, max: 1000 }) : undefined;
   const writes = [];
   L.labels.forEach(function (row, i) {
     for (let c = 0; c + 1 < row.length; c++) {
       const label = norm_(row[c]);
       if (target !== undefined && label.indexOf(norm_("ทุนเป้าหมาย (บาท)")) === 0) writes.push([i + 1, c + 2, target]);
-      if (rate !== undefined && label.indexOf(norm_("อัตราแลกเปลี่ยน")) === 0) writes.push([i + 1, c + 2, rate]);
+      if (rate !== undefined && label.indexOf(norm_("อัตราแลกเปลี่ยน")) === 0) writes.push([i + 1, c + 2, rate, "rate"]);
+      if (spread !== undefined && label.indexOf(norm_("ส่วนต่างเรท")) === 0) writes.push([i + 1, c + 2, spread]);
+      if (fallback !== undefined && label.indexOf(norm_("เรทสำรอง")) === 0) writes.push([i + 1, c + 2, fallback]);
     }
   });
-  if (!writes.length) throw new Error("ไม่พบช่องทุนเป้าหมาย/อัตราแลกเปลี่ยนในแท็บพอร์ต");
-  writes.forEach(function (w) { L.sh.getRange(w[0], w[1]).setValue(w[2]); });
+  if (!writes.length) throw new Error("ไม่พบช่องที่จะบันทึกในแท็บพอร์ต");
+  writes.forEach(function (w) {
+    const cell = L.sh.getRange(w[0], w[1]);
+    // เรทเป็นสูตรเรียลไทม์ (GOOGLEFINANCE) ไม่เขียนทับ ให้ปรับที่ "ส่วนต่างเรท" แทน
+    if (w[3] === "rate" && cell.getFormula()) return;
+    cell.setValue(w[2]);
+  });
   return { updated: writes.length };
 }
 
