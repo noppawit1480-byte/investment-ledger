@@ -937,6 +937,7 @@ function groupSplit(g) {
 }
 document.addEventListener("toggle", (e) => {
   const d = e.target;
+  if (d instanceof HTMLDetailsElement && d.dataset.keep === "div-target") { state.divTargetOpen = d.open; return; }
   if (!(d instanceof HTMLDetailsElement) || !d.classList.contains("legend-split")) return;
   state.splitOpen = state.splitOpen || new Set();
   d.open ? state.splitOpen.add(d.dataset.group) : state.splitOpen.delete(d.dataset.group);
@@ -1048,9 +1049,21 @@ function renderDividends() {
     </div>
     ${d.targetNetUSD > 0 ? `
     <div class="div-target">
-      <span>เมื่อลงทุนครบเป้า${isNum(target) ? ` ${privMoney(target, "THB", 0)}` : ""}</span>
-      <b>${money(d.targetNetUSD).main}/ปี</b>
-      <small>≈ ${money(d.targetNetUSD / 12).main}/เดือน</small>
+      <p class="div-target__head">ถ้าซื้อครบตามเป้า${isNum(target) ? ` ${privMoney(target, "THB", 0)}` : ""} จะได้ปันผล</p>
+      <div class="div-target__figs">
+        <div><span>เฉลี่ยต่อเดือน</span><b>${money(d.targetNetUSD / 12).main}</b></div>
+        <div><span>ต่อปี</span><b>${money(d.targetNetUSD).main}</b></div>
+      </div>
+      <details class="val-more" data-keep="div-target" ${state.divTargetOpen ? "open" : ""}>
+        <summary>แยกรายตัวเมื่อครบเป้า</summary>
+        <ul class="target-list">
+          ${state.data.holdings.filter((h) => h.divTargetNetUSD > 0).sort((a, b) => b.divTargetNetUSD - a.divTargetNetUSD).map((h) => `
+          <li>
+            <span class="target-list__id"><b>${escapeHtml(h.ticker)}</b><small>${escapeHtml(h.divFreq || "")}</small></span>
+            <span class="target-list__fig"><b>${money(h.divTargetNetUSD / 12).main}/เดือน</b><small>${money(h.divTargetNetUSD).main}/ปี</small></span>
+          </li>`).join("")}
+        </ul>
+      </details>
     </div>` : ""}
     ${payers.length ? `
     <ul class="rank-list">
@@ -1230,7 +1243,7 @@ function divBlock(h) {
         <div><span>อัตราปันผล</span><b>${formatPct(h.divYield)}</b></div>
         ${held ? `<div><span>ได้ต่อปี (หลังภาษี)</span><b>${money(h.divNetUSD).main}</b></div>` : ""}
         ${held && per ? `<div><span>ได้ต่อครั้ง</span><b>≈ ${money(h.divNetUSD / per).main}</b></div>` : ""}
-        ${isNum(h.divTargetNetUSD) && h.divTargetNetUSD > 0 ? `<div><span>เมื่อถึงเป้า/ปี</span><b>${money(h.divTargetNetUSD).main}</b></div>` : ""}
+        ${isNum(h.divTargetNetUSD) && h.divTargetNetUSD > 0 ? `<div><span>ครบเป้า/เดือน</span><b>${money(h.divTargetNetUSD / 12).main}</b></div><div><span>ครบเป้า/ปี</span><b>${money(h.divTargetNetUSD).main}</b></div>` : ""}
       </div>
     </div>`;
 }
