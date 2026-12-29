@@ -575,13 +575,17 @@ button{font-family:inherit;}
 .div-hero__value{font-size:clamp(24px, 6vw, 30px); font-weight:800; letter-spacing:-0.02em; font-variant-numeric:tabular-nums;}
 .div-hero__sub{font-size:12px; color:var(--text-muted); margin-top:2px;}
 .div-target{
-  display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 8px;
-  padding:10px 12px; margin-bottom:10px; border-radius:12px;
+  padding:12px 14px; margin-bottom:10px; border-radius:12px;
   background:var(--surface-2); border:1px solid var(--border);
-  font-size:12.5px; color:var(--text-muted);
 }
-.div-target b{color:var(--text); font-size:14px; margin-left:auto;}
-.div-target small{width:100%; text-align:right; color:var(--text-faint); font-size:11px;}
+.div-target__head{margin:0 0 8px; font-size:12.5px; color:var(--text-muted);}
+.div-target__figs{display:grid; grid-template-columns:1fr 1fr; gap:10px;}
+.div-target__figs span{display:block; font-size:11px; color:var(--text-faint);}
+.div-target__figs b{font-size:clamp(14px, 4.2vw, 17px); font-weight:700; font-variant-numeric:tabular-nums;}
+.target-list{list-style:none; margin:8px 0 0; padding:0; display:flex; flex-direction:column; gap:10px;}
+.target-list li{display:flex; justify-content:space-between; gap:12px; font-size:13px;}
+.target-list small{display:block; font-size:11px; color:var(--text-faint);}
+.target-list__fig{text-align:right; font-variant-numeric:tabular-nums;}
 #divCard .detail-note{margin-top:10px;}
 
 /* ROIC ในการ์ดประเมินมูลค่า */
